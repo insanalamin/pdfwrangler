@@ -5,6 +5,7 @@ edition = "2024"
 description = "Pure-Rust PDF inspection, extraction, and rendering experiments for page-structured workflows."
 repository = "https://github.com/insanalamin/pdfwrangler"
 readme = "README.md"
+license = "Apache-2.0"
 keywords = ["pdf", "rendering", "extraction", "markdown", "cli"]
 categories = ["command-line-utilities", "parser-implementations", "rendering"]
 
