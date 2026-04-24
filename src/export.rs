@@ -115,7 +115,8 @@ fn export_page(
     };
 
     let page_raster_path = if options.emit_page_raster {
-        let render = render_scene_with_options(scene, &page_dir, RenderOptions { dpi: options.dpi })?;
+        let render =
+            render_scene_with_options(scene, &page_dir, RenderOptions { dpi: options.dpi })?;
         Some(relative_page_path(
             scene.report.page_number,
             render
@@ -160,7 +161,11 @@ fn export_page_images(page_dir: &Path, scene: &PageScene) -> Result<Vec<String>>
         index += 1;
         fs::create_dir_all(&images_dir)
             .with_context(|| format!("failed to create {}", images_dir.display()))?;
-        let filename = format!("image-{}.{}", index, image_extension(image.mime_type.as_deref()));
+        let filename = format!(
+            "image-{}.{}",
+            index,
+            image_extension(image.mime_type.as_deref())
+        );
         let path = images_dir.join(&filename);
         fs::write(&path, bytes).with_context(|| format!("failed to write {}", path.display()))?;
         written.push(format!("{}/images/{}", scene.report.page_number, filename));

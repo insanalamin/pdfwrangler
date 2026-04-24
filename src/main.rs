@@ -1,16 +1,16 @@
 use anyhow::Result;
 use clap::{Parser, Subcommand};
-use pdfwrangler::inspect_pdf;
-use pdfwrangler::interpret_page_to_trace;
-use pdfwrangler::RenderOptions;
-use pdfwrangler::diagnose_document;
 use pdfwrangler::ExportOptions;
+use pdfwrangler::RenderOptions;
 use pdfwrangler::default_output_root;
+use pdfwrangler::diagnose_document;
+use pdfwrangler::diagnose_page;
 use pdfwrangler::export_document;
-use pdfwrangler::render_page_with_options;
 use pdfwrangler::extract_page_scene;
 use pdfwrangler::inspect_page_font;
-use pdfwrangler::diagnose_page;
+use pdfwrangler::inspect_pdf;
+use pdfwrangler::interpret_page_to_trace;
+use pdfwrangler::render_page_with_options;
 use pdfwrangler::trace_page_operators;
 use std::path::PathBuf;
 
@@ -178,12 +178,7 @@ fn main() -> Result<()> {
             output,
             dpi,
         } => {
-            let artifacts = render_page_with_options(
-                &input,
-                page,
-                &output,
-                RenderOptions { dpi },
-            )?;
+            let artifacts = render_page_with_options(&input, page, &output, RenderOptions { dpi })?;
             println!(
                 "page {}: object {} {}, operations {}, rendered text items {}",
                 artifacts.report.page_number,

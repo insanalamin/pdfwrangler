@@ -97,9 +97,14 @@ impl PageScene {
             return String::new();
         }
 
-        let lines = if let Some((left_center, right_center)) =
-            detect_two_column_centers(&fragments.iter().map(|fragment| fragment.x).collect::<Vec<_>>(), &self.media_box, 24)
-        {
+        let lines = if let Some((left_center, right_center)) = detect_two_column_centers(
+            &fragments
+                .iter()
+                .map(|fragment| fragment.x)
+                .collect::<Vec<_>>(),
+            &self.media_box,
+            24,
+        ) {
             let mut left_fragments = Vec::new();
             let mut right_fragments = Vec::new();
             for fragment in fragments {
@@ -160,7 +165,10 @@ fn assemble_lines(mut fragments: Vec<TextFragment>) -> Vec<TextLine> {
     let mut lines: Vec<Vec<TextFragment>> = Vec::new();
     for fragment in fragments {
         let threshold = (fragment.font_size * 0.7).max(3.0);
-        if let Some(line) = lines.iter_mut().find(|line| (line[0].y - fragment.y).abs() <= threshold) {
+        if let Some(line) = lines
+            .iter_mut()
+            .find(|line| (line[0].y - fragment.y).abs() <= threshold)
+        {
             line.push(fragment);
         } else {
             lines.push(vec![fragment]);
@@ -174,7 +182,10 @@ fn assemble_lines(mut fragments: Vec<TextFragment>) -> Vec<TextLine> {
         line.sort_by(|a, b| a.x.total_cmp(&b.x).then_with(|| b.y.total_cmp(&a.y)));
         for segment in merge_equation_number_segments(split_line_segments(&line)) {
             let y = segment.iter().map(|fragment| fragment.y).sum::<f32>() / segment.len() as f32;
-            let x0 = segment.first().map(|fragment| fragment.x).unwrap_or_default();
+            let x0 = segment
+                .first()
+                .map(|fragment| fragment.x)
+                .unwrap_or_default();
             let text = join_line_fragments(&segment);
             if !text.is_empty() {
                 assembled.push(TextLine { text, x0, y });
@@ -217,16 +228,23 @@ fn is_script_continuation_line(line: &[TextFragment], previous: &[TextFragment])
         return false;
     }
 
-    let previous_avg_size =
-        previous.iter().map(|fragment| fragment.font_size).sum::<f32>() / previous.len() as f32;
-    let line_avg_size = line.iter().map(|fragment| fragment.font_size).sum::<f32>() / line.len() as f32;
+    let previous_avg_size = previous
+        .iter()
+        .map(|fragment| fragment.font_size)
+        .sum::<f32>()
+        / previous.len() as f32;
+    let line_avg_size =
+        line.iter().map(|fragment| fragment.font_size).sum::<f32>() / line.len() as f32;
     if line_avg_size > previous_avg_size * 0.9 {
         return false;
     }
 
-    let previous_y = previous.iter().map(|fragment| fragment.y).sum::<f32>() / previous.len() as f32;
+    let previous_y =
+        previous.iter().map(|fragment| fragment.y).sum::<f32>() / previous.len() as f32;
     let line_y = line.iter().map(|fragment| fragment.y).sum::<f32>() / line.len() as f32;
-    if previous_y - line_y < previous_avg_size * 0.25 || previous_y - line_y > previous_avg_size * 1.6 {
+    if previous_y - line_y < previous_avg_size * 0.25
+        || previous_y - line_y > previous_avg_size * 1.6
+    {
         return false;
     }
 
@@ -244,11 +262,14 @@ fn looks_like_script_row_text(text: &str) -> bool {
     }
 
     let tokens: Vec<_> = trimmed.split_whitespace().collect();
-    !tokens.is_empty() && tokens.iter().all(|token| {
-        !token.is_empty()
-            && token.len() == 1
-            && token.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '$'))
-    })
+    !tokens.is_empty()
+        && tokens.iter().all(|token| {
+            !token.is_empty()
+                && token.len() == 1
+                && token
+                    .chars()
+                    .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '$'))
+        })
 }
 
 fn split_line_segments(fragments: &[TextFragment]) -> Vec<Vec<TextFragment>> {
@@ -408,7 +429,10 @@ fn looks_like_math_base(text: &str) -> bool {
         && trimmed.len() <= 8
         && trimmed.chars().all(|ch| {
             ch.is_ascii_alphanumeric()
-                || matches!(ch, 'Δ' | 'δ' | 'α' | 'β' | 'γ' | 'λ' | 'μ' | 'π' | 'σ' | 'φ' | 'ω')
+                || matches!(
+                    ch,
+                    'Δ' | 'δ' | 'α' | 'β' | 'γ' | 'λ' | 'μ' | 'π' | 'σ' | 'φ' | 'ω'
+                )
         })
 }
 
@@ -448,7 +472,7 @@ fn should_insert_space(prev: Option<char>, next: Option<char>) -> bool {
     if prev.is_whitespace() || next.is_whitespace() {
         return false;
     }
-    if matches!(next, '.' | ',' | ';' | ':' | ')' | ']' | '}' | '%' | '/' ) {
+    if matches!(next, '.' | ',' | ';' | ':' | ')' | ']' | '}' | '%' | '/') {
         return false;
     }
     if matches!(prev, '(' | '[' | '{' | '/' | '-' | '·') {
@@ -480,9 +504,11 @@ fn order_lines_by_layout(mut lines: Vec<TextLine>, media_box: &Rect) -> Vec<Text
         return lines;
     }
 
-    if let Some((left_center, right_center)) =
-        detect_two_column_centers(&lines.iter().map(|line| line.x0).collect::<Vec<_>>(), media_box, 8)
-    {
+    if let Some((left_center, right_center)) = detect_two_column_centers(
+        &lines.iter().map(|line| line.x0).collect::<Vec<_>>(),
+        media_box,
+        8,
+    ) {
         let left_count = lines
             .iter()
             .filter(|line| (line.x0 - left_center).abs() <= (line.x0 - right_center).abs())
@@ -595,16 +621,13 @@ fn build_display_math_block(lines: &[TextLine]) -> Option<TextLine> {
             .iter()
             .map(|line| line.x0)
             .fold(f32::INFINITY, f32::min),
-        y: lines
-            .iter()
-            .map(|line| line.y)
-            .sum::<f32>()
-            / lines.len() as f32,
+        y: lines.iter().map(|line| line.y).sum::<f32>() / lines.len() as f32,
     })
 }
 
 fn contains_brace_drawing(text: &str) -> bool {
-    text.chars().any(|ch| matches!(ch, '⎧' | '⎨' | '⎩' | '⎪' | '⎫' | '⎬' | '⎭'))
+    text.chars()
+        .any(|ch| matches!(ch, '⎧' | '⎨' | '⎩' | '⎪' | '⎫' | '⎬' | '⎭'))
 }
 
 fn strip_brace_drawing(text: &str) -> String {
@@ -709,7 +732,10 @@ fn detect_two_column_centers(
     let split_x = (left_center + right_center) / 2.0;
     let left_count = xs.iter().filter(|x| **x < split_x).count();
     let right_count = xs.len().saturating_sub(left_count);
-    if left_count >= min_per_side && right_count >= min_per_side && right_center - left_center >= minimum_gap {
+    if left_count >= min_per_side
+        && right_count >= min_per_side
+        && right_center - left_center >= minimum_gap
+    {
         Some((left_center, right_center))
     } else {
         None
@@ -861,9 +887,13 @@ pub fn extract_page_scene(path: &Path, page_number: u32) -> Result<PageScene> {
     extract_page_scene_from_document(&document, page_number)
 }
 
-pub fn extract_page_scene_from_document(document: &Document, page_number: u32) -> Result<PageScene> {
+pub fn extract_page_scene_from_document(
+    document: &Document,
+    page_number: u32,
+) -> Result<PageScene> {
     let mut device = SceneDevice::default();
-    let (mut report, media_box) = interpret_page_with_device_from_document(document, page_number, &mut device)?;
+    let (mut report, media_box) =
+        interpret_page_with_device_from_document(document, page_number, &mut device)?;
     device.close_device();
     let items = device.into_items();
     report.device_call_count = items.len();
@@ -919,7 +949,12 @@ mod tests {
     fn plain_text_joins_runs_on_the_same_line() {
         let scene = PageScene {
             report: empty_report(),
-            media_box: Rect { x0: 0.0, y0: 0.0, x1: 600.0, y1: 800.0 },
+            media_box: Rect {
+                x0: 0.0,
+                y0: 0.0,
+                x1: 600.0,
+                y1: 800.0,
+            },
             items: vec![
                 text_item("Objective:", 50.0, 700.0),
                 text_item("The training", 120.0, 700.0),
@@ -934,7 +969,12 @@ mod tests {
     fn plain_text_reads_left_column_before_right_column() {
         let scene = PageScene {
             report: empty_report(),
-            media_box: Rect { x0: 0.0, y0: 0.0, x1: 600.0, y1: 800.0 },
+            media_box: Rect {
+                x0: 0.0,
+                y0: 0.0,
+                x1: 600.0,
+                y1: 800.0,
+            },
             items: vec![
                 text_item("Right top", 320.0, 720.0),
                 text_item("Left top", 40.0, 720.0),
@@ -983,7 +1023,12 @@ mod tests {
     fn plain_text_keeps_equation_number_with_display_equation() {
         let scene = PageScene {
             report: empty_report(),
-            media_box: Rect { x0: 0.0, y0: 0.0, x1: 600.0, y1: 800.0 },
+            media_box: Rect {
+                x0: 0.0,
+                y0: 0.0,
+                x1: 600.0,
+                y1: 800.0,
+            },
             items: vec![
                 text_item("Right top", 320.0, 720.0),
                 text_item("Left top", 40.0, 720.0),
@@ -1039,7 +1084,12 @@ mod tests {
     fn plain_text_attaches_script_continuation_row_to_previous_math_line() {
         let scene = PageScene {
             report: empty_report(),
-            media_box: Rect { x0: 0.0, y0: 0.0, x1: 600.0, y1: 800.0 },
+            media_box: Rect {
+                x0: 0.0,
+                y0: 0.0,
+                x1: 600.0,
+                y1: 800.0,
+            },
             items: vec![
                 text_item("P", 120.0, 520.0),
                 SceneItem::FillText {

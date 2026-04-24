@@ -71,8 +71,14 @@ pub struct TextRun {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum PathCommand {
-    MoveTo { x: f32, y: f32 },
-    LineTo { x: f32, y: f32 },
+    MoveTo {
+        x: f32,
+        y: f32,
+    },
+    LineTo {
+        x: f32,
+        y: f32,
+    },
     CurveTo {
         x1: f32,
         y1: f32,

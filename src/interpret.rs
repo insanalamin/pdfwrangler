@@ -1,9 +1,9 @@
 use anyhow::{Context, Result, anyhow};
 use lopdf::content::{Content, Operation};
 use lopdf::{Document, Encoding, Object, ObjectId};
-use std::rc::Rc;
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::rc::Rc;
 
 use crate::color::{ColorParams, ColorSpace};
 use crate::device::{Device, LineCap, LineJoin, PathCommand, PathObject, Rect, TextRun};
@@ -33,7 +33,8 @@ pub fn interpret_page_to_trace_from_document(
     page_number: u32,
 ) -> Result<(InterpretReport, Vec<DeviceCall>)> {
     let mut device = TraceDevice::default();
-    let (mut report, _media_box) = interpret_page_with_device_from_document(document, page_number, &mut device)?;
+    let (mut report, _media_box) =
+        interpret_page_with_device_from_document(document, page_number, &mut device)?;
     device.close_device();
 
     let calls = device.calls().to_vec();
@@ -174,7 +175,10 @@ impl<'a> Interpreter<'a> {
             "J" => self.gs_mut().stroke_state.line_cap = parse_line_cap(&operation.operands)?,
             "j" => self.gs_mut().stroke_state.line_join = parse_line_join(&operation.operands)?,
             "M" => self.gs_mut().stroke_state.miter_limit = operand_number(&operation.operands, 0)?,
-            "d" => self.gs_mut().stroke_state = parse_dash_pattern(&operation.operands, self.gs().stroke_state)?,
+            "d" => {
+                self.gs_mut().stroke_state =
+                    parse_dash_pattern(&operation.operands, self.gs().stroke_state)?
+            }
             "g" => {
                 self.gs_mut().fill_color_space = ColorSpace::DeviceGray;
                 self.gs_mut().fill_color = vec![operand_number(&operation.operands, 0)?];
@@ -433,19 +437,28 @@ impl<'a> Interpreter<'a> {
         let y = operand_number(operands, 1)?;
         let width = operand_number(operands, 2)?;
         let height = operand_number(operands, 3)?;
-        self.current_path.commands.push(PathCommand::MoveTo { x, y });
-        self.current_path.commands.push(PathCommand::LineTo { x: x + width, y });
+        self.current_path
+            .commands
+            .push(PathCommand::MoveTo { x, y });
+        self.current_path
+            .commands
+            .push(PathCommand::LineTo { x: x + width, y });
         self.current_path.commands.push(PathCommand::LineTo {
             x: x + width,
             y: y + height,
         });
-        self.current_path.commands.push(PathCommand::LineTo { x, y: y + height });
+        self.current_path
+            .commands
+            .push(PathCommand::LineTo { x, y: y + height });
         self.current_path.commands.push(PathCommand::ClosePath);
         Ok(())
     }
 
     fn close_path(&mut self) {
-        if !matches!(self.current_path.commands.last(), Some(PathCommand::ClosePath)) {
+        if !matches!(
+            self.current_path.commands.last(),
+            Some(PathCommand::ClosePath)
+        ) {
             self.current_path.commands.push(PathCommand::ClosePath);
         }
     }
@@ -453,8 +466,7 @@ impl<'a> Interpreter<'a> {
     fn last_point(&self) -> (f32, f32) {
         for command in self.current_path.commands.iter().rev() {
             match command {
-                PathCommand::MoveTo { x, y }
-                | PathCommand::LineTo { x, y } => return (*x, *y),
+                PathCommand::MoveTo { x, y } | PathCommand::LineTo { x, y } => return (*x, *y),
                 PathCommand::CurveTo { x3, y3, .. } => return (*x3, *y3),
                 PathCommand::ClosePath => {}
             }
@@ -500,7 +512,10 @@ impl<'a> Interpreter<'a> {
             .ok()
             .and_then(first_filter_name)
             .map(|name| String::from_utf8_lossy(name).to_string());
-        let mime_type = filter_name.as_deref().and_then(filter_to_mime_type).map(str::to_string);
+        let mime_type = filter_name
+            .as_deref()
+            .and_then(filter_to_mime_type)
+            .map(str::to_string);
         let encoded_bytes = if mime_type.is_some() {
             Some(stream.content.clone())
         } else {
@@ -547,7 +562,11 @@ impl<'a> Interpreter<'a> {
         graphics_state.ctm = Affine::concat(form_matrix, graphics_state.ctm);
 
         let (font_metrics, font_encodings, font_families, xobjects) = if let Some(resources) =
-            stream.dict.get(b"Resources").ok().and_then(|object| resolve_dict(self.document, object).ok())
+            stream
+                .dict
+                .get(b"Resources")
+                .ok()
+                .and_then(|object| resolve_dict(self.document, object).ok())
         {
             (
                 Rc::new(load_font_metrics_from_resources(self.document, resources)),
@@ -655,10 +674,9 @@ impl<'a> Interpreter<'a> {
     fn decode_text_plan(&self, plan: &TextPlan, font_name: Option<&str>) -> Option<String> {
         let font_name = font_name.or(self.gs().current_font.as_deref())?;
 
-        let decoded = self
-            .font_encodings
-            .get(font_name)
-            .and_then(|encoding| decode_plan_text_with_font_decoder(encoding, &plan.fragments).ok());
+        let decoded = self.font_encodings.get(font_name).and_then(|encoding| {
+            decode_plan_text_with_font_decoder(encoding, &plan.fragments).ok()
+        });
 
         if let Some(decoded) = decoded {
             if !decoded.contains('\u{FFFD}') {
@@ -773,7 +791,10 @@ fn parse_matrix(operands: &[Object]) -> Result<Affine> {
 fn parse_matrix_object(object: &Object) -> Result<Affine> {
     match object {
         Object::Array(items) => parse_matrix(items),
-        other => Err(anyhow!("expected matrix array, found {}", other.enum_variant())),
+        other => Err(anyhow!(
+            "expected matrix array, found {}",
+            other.enum_variant()
+        )),
     }
 }
 
@@ -824,7 +845,10 @@ fn parse_line_join(operands: &[Object]) -> Result<LineJoin> {
     })
 }
 
-fn parse_dash_pattern(operands: &[Object], mut stroke: crate::device::StrokeState) -> Result<crate::device::StrokeState> {
+fn parse_dash_pattern(
+    operands: &[Object],
+    mut stroke: crate::device::StrokeState,
+) -> Result<crate::device::StrokeState> {
     if operands.len() != 2 {
         return Err(anyhow!(
             "expected dash pattern operands [array phase], found {}",
@@ -833,7 +857,12 @@ fn parse_dash_pattern(operands: &[Object], mut stroke: crate::device::StrokeStat
     }
     let pattern = match &operands[0] {
         Object::Array(items) => items,
-        other => return Err(anyhow!("expected dash array, found {}", other.enum_variant())),
+        other => {
+            return Err(anyhow!(
+                "expected dash array, found {}",
+                other.enum_variant()
+            ));
+        }
     };
     stroke.dash_count = pattern.len().min(stroke.dash_array.len());
     for (index, value) in pattern.iter().take(stroke.dash_array.len()).enumerate() {
@@ -856,7 +885,9 @@ fn resolve_object<'a>(document: &'a Document, object: &'a Object) -> Result<&'a 
 }
 
 fn resolve_dict<'a>(document: &'a Document, object: &'a Object) -> Result<&'a lopdf::Dictionary> {
-    resolve_object(document, object)?.as_dict().map_err(Into::into)
+    resolve_object(document, object)?
+        .as_dict()
+        .map_err(Into::into)
 }
 
 fn object_number(document: &Document, object: &Object) -> Result<f32> {
@@ -978,7 +1009,10 @@ pub(crate) struct DifferencesDecoder<'a> {
 impl FontMetrics {
     fn width_for(&self, byte: u8) -> f32 {
         let index = byte.saturating_sub(self.first_char) as usize;
-        self.widths.get(index).copied().unwrap_or(self.missing_width)
+        self.widths
+            .get(index)
+            .copied()
+            .unwrap_or(self.missing_width)
     }
 }
 
@@ -1046,9 +1080,9 @@ pub(crate) fn load_page_embedded_fonts(
             .as_stream()
             .with_context(|| format!("embedded font object {:?} is not a stream", stream_ref))?;
         let format = embedded_font_format(stream);
-        let bytes = stream
-            .decompressed_content()
-            .with_context(|| format!("failed to decompress embedded font stream {:?}", stream_ref))?;
+        let bytes = stream.decompressed_content().with_context(|| {
+            format!("failed to decompress embedded font stream {:?}", stream_ref)
+        })?;
         if bytes.is_empty() {
             continue;
         }
@@ -1183,7 +1217,9 @@ fn font_metrics_from_dict(document: &Document, dict: &lopdf::Dictionary) -> Font
         .get(b"Widths")
         .ok()
         .and_then(|obj| match obj {
-            Object::Array(items) => Some(items.iter().filter_map(number_to_f32).collect::<Vec<_>>()),
+            Object::Array(items) => {
+                Some(items.iter().filter_map(number_to_f32).collect::<Vec<_>>())
+            }
             _ => None,
         })
         .unwrap_or_default();
@@ -1212,7 +1248,14 @@ fn font_family_from_dict(dict: &lopdf::Dictionary) -> Option<String> {
         .ok()
         .and_then(|value| value.as_name().ok())
         .map(|name| String::from_utf8_lossy(name).to_string())?;
-    Some(base_font.trim_start_matches('/').split(',').next().unwrap_or(&base_font).to_string())
+    Some(
+        base_font
+            .trim_start_matches('/')
+            .split(',')
+            .next()
+            .unwrap_or(&base_font)
+            .to_string(),
+    )
 }
 
 fn embedded_font_stream_ref(descriptor: &lopdf::Dictionary) -> Option<ObjectId> {
@@ -1268,14 +1311,20 @@ fn decode_plan_text(encoding: &Encoding<'_>, fragments: &[TextFragment]) -> Resu
     Ok(out)
 }
 
-fn decode_plan_text_with_font_decoder(decoder: &FontDecoder<'_>, fragments: &[TextFragment]) -> Result<String> {
+fn decode_plan_text_with_font_decoder(
+    decoder: &FontDecoder<'_>,
+    fragments: &[TextFragment],
+) -> Result<String> {
     match decoder {
         FontDecoder::Lopdf(encoding) => decode_plan_text(encoding, fragments),
         FontDecoder::Differences(decoder) => decode_plan_text_with_differences(decoder, fragments),
     }
 }
 
-fn decode_plan_text_with_differences(decoder: &DifferencesDecoder<'_>, fragments: &[TextFragment]) -> Result<String> {
+fn decode_plan_text_with_differences(
+    decoder: &DifferencesDecoder<'_>,
+    fragments: &[TextFragment],
+) -> Result<String> {
     let mut out = String::new();
     for fragment in fragments {
         match fragment {
@@ -1355,15 +1404,22 @@ fn should_override_difference(fallback: &str, mapped: &str) -> bool {
         || fallback == mapped
 }
 
-fn font_decoder_from_dict<'a>(document: &'a Document, dict: &'a lopdf::Dictionary) -> Result<FontDecoder<'a>> {
+fn font_decoder_from_dict<'a>(
+    document: &'a Document,
+    dict: &'a lopdf::Dictionary,
+) -> Result<FontDecoder<'a>> {
     let lopdf_fallback = dict.get_font_encoding(document).ok();
 
-    let encoding_object = dict.get(b"Encoding").ok().and_then(|object| resolve_object(document, object).ok());
+    let encoding_object = dict
+        .get(b"Encoding")
+        .ok()
+        .and_then(|object| resolve_object(document, object).ok());
     if let Some(Object::Dictionary(encoding_dict)) = encoding_object {
         let differences = parse_differences_encoding(encoding_dict);
         if !differences.is_empty() {
             return Ok(FontDecoder::Differences(DifferencesDecoder {
-                fallback: lopdf_fallback.ok_or_else(|| anyhow!("no fallback encoding for Differences font"))?,
+                fallback: lopdf_fallback
+                    .ok_or_else(|| anyhow!("no fallback encoding for Differences font"))?,
                 differences,
             }));
         }
@@ -1397,7 +1453,6 @@ fn parse_differences_encoding(dict: &lopdf::Dictionary) -> BTreeMap<u8, String> 
     }
     differences
 }
-
 
 fn decode_plan_text_with_symbol_fallback(fragments: &[TextFragment]) -> String {
     let mut out = String::new();
@@ -1438,7 +1493,6 @@ fn symbol_fallback_char(byte: u8) -> char {
 fn count_replacement_chars(text: &str) -> usize {
     text.chars().filter(|ch| *ch == '\u{FFFD}').count()
 }
-
 
 fn operand_name(operands: &[Object], index: usize) -> Result<String> {
     let operand = operands

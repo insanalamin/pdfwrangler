@@ -51,7 +51,10 @@ pub fn diagnose_page(path: &Path, page_number: u32) -> Result<PageDiagnostics> {
     diagnose_page_from_document(&document, page_number)
 }
 
-pub fn diagnose_page_from_document(document: &Document, page_number: u32) -> Result<PageDiagnostics> {
+pub fn diagnose_page_from_document(
+    document: &Document,
+    page_number: u32,
+) -> Result<PageDiagnostics> {
     let trace = trace_page_operators_from_document(document, page_number)?;
     let scene = extract_page_scene_from_document(document, page_number)?;
     let embedded_fonts = load_page_embedded_fonts(document, scene.report.object_id)?;
@@ -80,7 +83,12 @@ pub fn diagnose_page_from_document(document: &Document, page_number: u32) -> Res
 
     let loadable_embedded_fonts = embedded_fonts
         .iter()
-        .filter(|font| matches!(font.format, EmbeddedFontFormat::TrueType | EmbeddedFontFormat::OpenType))
+        .filter(|font| {
+            matches!(
+                font.format,
+                EmbeddedFontFormat::TrueType | EmbeddedFontFormat::OpenType
+            )
+        })
         .count();
 
     let readiness_stage = if unsupported_operations.is_empty() && text_items > 0 {
@@ -177,8 +185,7 @@ fn summarize_readiness(
 fn is_supported_operator(operator: &str) -> bool {
     matches!(
         operator,
-        "q"
-            | "Q"
+        "q" | "Q"
             | "cm"
             | "w"
             | "J"

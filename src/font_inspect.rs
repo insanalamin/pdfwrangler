@@ -17,7 +17,11 @@ pub struct FontInspectReport {
     pub descriptor_pretty: Option<String>,
 }
 
-pub fn inspect_page_font(path: &Path, page_number: u32, resource_name: &str) -> Result<FontInspectReport> {
+pub fn inspect_page_font(
+    path: &Path,
+    page_number: u32,
+    resource_name: &str,
+) -> Result<FontInspectReport> {
     let document =
         Document::load(path).with_context(|| format!("failed to load {}", path.display()))?;
     inspect_page_font_from_document(&document, page_number, resource_name)
@@ -35,8 +39,22 @@ pub fn inspect_page_font_from_document(
 
     let normalized = resource_name.trim_start_matches('/');
     let found = find_font_resource_recursive(document, page_object_id, normalized.as_bytes())?
-        .ok_or_else(|| anyhow!("font resource {} not found on page {}", resource_name, page_number))?;
-    let (resource_path, name, font_object_id, font_dict_pretty, encoding_pretty, to_unicode_object_id, descriptor_object_id) = found;
+        .ok_or_else(|| {
+            anyhow!(
+                "font resource {} not found on page {}",
+                resource_name,
+                page_number
+            )
+        })?;
+    let (
+        resource_path,
+        name,
+        font_object_id,
+        font_dict_pretty,
+        encoding_pretty,
+        to_unicode_object_id,
+        descriptor_object_id,
+    ) = found;
     let font_dict = document
         .get_dictionary(font_object_id.unwrap_or(page_object_id))
         .ok();
@@ -89,9 +107,25 @@ fn find_font_resource_recursive<'a>(
     document: &Document,
     root_object_id: ObjectId,
     resource_name: &[u8],
-) -> Result<Option<(String, String, Option<ObjectId>, String, Option<String>, Option<ObjectId>, Option<ObjectId>)>> {
+) -> Result<
+    Option<(
+        String,
+        String,
+        Option<ObjectId>,
+        String,
+        Option<String>,
+        Option<ObjectId>,
+        Option<ObjectId>,
+    )>,
+> {
     let mut visited = std::collections::BTreeSet::new();
-    find_font_resource_in_object(document, root_object_id, resource_name, "page".to_string(), &mut visited)
+    find_font_resource_in_object(
+        document,
+        root_object_id,
+        resource_name,
+        "page".to_string(),
+        &mut visited,
+    )
 }
 
 fn find_font_resource_in_object<'a>(
@@ -100,13 +134,30 @@ fn find_font_resource_in_object<'a>(
     resource_name: &[u8],
     path: String,
     visited: &mut std::collections::BTreeSet<ObjectId>,
-) -> Result<Option<(String, String, Option<ObjectId>, String, Option<String>, Option<ObjectId>, Option<ObjectId>)>> {
+) -> Result<
+    Option<(
+        String,
+        String,
+        Option<ObjectId>,
+        String,
+        Option<String>,
+        Option<ObjectId>,
+        Option<ObjectId>,
+    )>,
+> {
     if !visited.insert(object_id) {
         return Ok(None);
     }
 
-    if let Some((resource_path, name, id, font_dict_pretty, encoding_pretty, to_unicode_object_id, descriptor_object_id)) =
-        find_font_in_resources_of_object(document, object_id, resource_name, &path)?
+    if let Some((
+        resource_path,
+        name,
+        id,
+        font_dict_pretty,
+        encoding_pretty,
+        to_unicode_object_id,
+        descriptor_object_id,
+    )) = find_font_in_resources_of_object(document, object_id, resource_name, &path)?
     {
         return Ok(Some((
             resource_path,
@@ -122,11 +173,19 @@ fn find_font_resource_in_object<'a>(
     let xobjects = collect_xobject_ids(document, object_id)?;
     for (xobject_name, xobject_id) in xobjects {
         let stream = document.get_object(xobject_id)?.as_stream()?;
-        if stream.dict.get(b"Subtype").ok().and_then(|o| o.as_name().ok()) != Some(b"Form") {
+        if stream
+            .dict
+            .get(b"Subtype")
+            .ok()
+            .and_then(|o| o.as_name().ok())
+            != Some(b"Form")
+        {
             continue;
         }
         let next_path = format!("{path}/xobject:{}", String::from_utf8_lossy(&xobject_name));
-        if let Some(found) = find_font_resource_in_object(document, xobject_id, resource_name, next_path, visited)? {
+        if let Some(found) =
+            find_font_resource_in_object(document, xobject_id, resource_name, next_path, visited)?
+        {
             return Ok(Some(found));
         }
     }
@@ -139,11 +198,29 @@ fn find_font_in_resources_of_object<'a>(
     object_id: ObjectId,
     resource_name: &[u8],
     path: &str,
-) -> Result<Option<(String, String, Option<ObjectId>, String, Option<String>, Option<ObjectId>, Option<ObjectId>)>> {
+) -> Result<
+    Option<(
+        String,
+        String,
+        Option<ObjectId>,
+        String,
+        Option<String>,
+        Option<ObjectId>,
+        Option<ObjectId>,
+    )>,
+> {
     let (resource_dict, resource_ids) = object_resources(document, object_id)?;
     if let Some(resources) = resource_dict {
         if let Some(found) = find_font_object_in_resources(document, resources, resource_name) {
-            return Ok(Some((path.to_owned(), found.0, found.1, found.2, found.3, found.4, found.5)));
+            return Ok(Some((
+                path.to_owned(),
+                found.0,
+                found.1,
+                found.2,
+                found.3,
+                found.4,
+                found.5,
+            )));
         }
     }
     for resource_id in resource_ids {
@@ -168,7 +245,14 @@ fn find_font_object_in_resources(
     document: &Document,
     resources: &lopdf::Dictionary,
     resource_name: &[u8],
-) -> Option<(String, Option<ObjectId>, String, Option<String>, Option<ObjectId>, Option<ObjectId>)> {
+) -> Option<(
+    String,
+    Option<ObjectId>,
+    String,
+    Option<String>,
+    Option<ObjectId>,
+    Option<ObjectId>,
+)> {
     let font = resources.get(b"Font").ok()?;
     let font_dict = match font {
         lopdf::Object::Reference(id) => document.get_dictionary(*id).ok()?,
@@ -186,12 +270,19 @@ fn find_font_object_in_resources(
         dict.get(b"Encoding")
             .ok()
             .and_then(|encoding| resolved_object_pretty(document, encoding).ok()),
-        dict.get(b"ToUnicode").ok().and_then(|object| object.as_reference().ok()),
-        dict.get(b"FontDescriptor").ok().and_then(|object| object.as_reference().ok()),
+        dict.get(b"ToUnicode")
+            .ok()
+            .and_then(|object| object.as_reference().ok()),
+        dict.get(b"FontDescriptor")
+            .ok()
+            .and_then(|object| object.as_reference().ok()),
     ))
 }
 
-fn collect_xobject_ids(document: &Document, object_id: ObjectId) -> Result<Vec<(Vec<u8>, ObjectId)>> {
+fn collect_xobject_ids(
+    document: &Document,
+    object_id: ObjectId,
+) -> Result<Vec<(Vec<u8>, ObjectId)>> {
     let mut out = Vec::new();
     let (resource_dict, resource_ids) = object_resources(document, object_id)?;
     if let Some(resources) = resource_dict {
@@ -205,7 +296,10 @@ fn collect_xobject_ids(document: &Document, object_id: ObjectId) -> Result<Vec<(
     Ok(out)
 }
 
-fn xobjects_in_resources(document: &Document, resources: &lopdf::Dictionary) -> Vec<(Vec<u8>, ObjectId)> {
+fn xobjects_in_resources(
+    document: &Document,
+    resources: &lopdf::Dictionary,
+) -> Vec<(Vec<u8>, ObjectId)> {
     let mut out = Vec::new();
     if let Ok(xobject_obj) = resources.get(b"XObject") {
         let xobject_dict = match xobject_obj {

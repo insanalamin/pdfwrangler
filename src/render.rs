@@ -7,7 +7,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::color::{BlendMode, ColorParams, ColorSpace};
-use crate::device::{Device, ImageObject, LineCap, LineJoin, PathCommand, PathObject, Rect, Shade, StrokeState, TextRun};
+use crate::device::{
+    Device, ImageObject, LineCap, LineJoin, PathCommand, PathObject, Rect, Shade, StrokeState,
+    TextRun,
+};
 use crate::interpret::{EmbeddedFontFormat, InterpretReport, load_page_embedded_fonts};
 use crate::scene::{PageScene, SceneItem, extract_page_scene};
 
@@ -113,7 +116,15 @@ impl SvgTextDevice {
                 color,
                 alpha,
                 color_params,
-            } => self.fill_path(path, *even_odd, *ctm, color_space, color, *alpha, *color_params),
+            } => self.fill_path(
+                path,
+                *even_odd,
+                *ctm,
+                color_space,
+                color,
+                *alpha,
+                *color_params,
+            ),
             SceneItem::StrokePath {
                 path,
                 stroke,
@@ -122,7 +133,15 @@ impl SvgTextDevice {
                 color,
                 alpha,
                 color_params,
-            } => self.stroke_path(path, stroke, *ctm, color_space, color, *alpha, *color_params),
+            } => self.stroke_path(
+                path,
+                stroke,
+                *ctm,
+                color_space,
+                color,
+                *alpha,
+                *color_params,
+            ),
             SceneItem::ClipPath {
                 path,
                 even_odd,
