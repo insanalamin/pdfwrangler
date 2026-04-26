@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::rc::Rc;
 
-use crate::color::{ColorParams, ColorSpace};
+use crate::color::{BlendMode, ColorParams, ColorSpace};
 use crate::device::{Device, LineCap, LineJoin, PathCommand, PathObject, Rect, TextRun};
 use crate::geometry::Affine;
 use crate::graphics_state::GraphicsState;
@@ -56,6 +56,7 @@ pub(crate) fn interpret_page_with_device_from_document(
     let font_metrics = load_page_font_metrics(document, object_id)?;
     let font_families = load_page_font_families(document, object_id)?;
     let xobjects = load_page_xobjects(document, object_id)?;
+    let ext_gstates = load_page_extgstates(document, object_id)?;
     let data = document
         .get_page_content(object_id)
         .with_context(|| format!("failed to get content streams for page {}", page_number))?;
@@ -76,6 +77,7 @@ pub(crate) fn interpret_page_with_device_from_document(
         font_encodings,
         font_families,
         xobjects,
+        ext_gstates,
     );
     interpreter.run(&content.operations, device)?;
 
@@ -95,6 +97,7 @@ pub(crate) struct Interpreter<'a> {
     font_encodings: Rc<BTreeMap<String, FontDecoder<'a>>>,
     font_families: Rc<BTreeMap<String, String>>,
     xobjects: Rc<BTreeMap<String, ObjectId>>,
+    ext_gstates: Rc<BTreeMap<String, ExtGraphicsState>>,
     media_box: Rect,
     current_path: PathObject,
     clip_pending: Option<bool>,
@@ -108,6 +111,7 @@ impl<'a> Interpreter<'a> {
         font_encodings: BTreeMap<String, FontDecoder<'a>>,
         font_families: BTreeMap<String, String>,
         xobjects: BTreeMap<String, ObjectId>,
+        ext_gstates: BTreeMap<String, ExtGraphicsState>,
     ) -> Self {
         Self {
             document,
@@ -116,6 +120,7 @@ impl<'a> Interpreter<'a> {
             font_encodings: Rc::new(font_encodings),
             font_families: Rc::new(font_families),
             xobjects: Rc::new(xobjects),
+            ext_gstates: Rc::new(ext_gstates),
             media_box,
             current_path: PathObject::default(),
             clip_pending: None,
@@ -129,6 +134,7 @@ impl<'a> Interpreter<'a> {
         font_encodings: Rc<BTreeMap<String, FontDecoder<'a>>>,
         font_families: Rc<BTreeMap<String, String>>,
         xobjects: Rc<BTreeMap<String, ObjectId>>,
+        ext_gstates: Rc<BTreeMap<String, ExtGraphicsState>>,
         graphics_state: GraphicsState,
     ) -> Self {
         Self {
@@ -138,6 +144,7 @@ impl<'a> Interpreter<'a> {
             font_encodings,
             font_families,
             xobjects,
+            ext_gstates,
             media_box,
             current_path: PathObject::default(),
             clip_pending: None,
@@ -203,6 +210,22 @@ impl<'a> Interpreter<'a> {
                 self.gs_mut().stroke_color_space = ColorSpace::DeviceCmyk;
                 self.gs_mut().stroke_color = parse_color(&operation.operands, 4)?;
             }
+            "cs" => self.gs_mut().fill_color_space = parse_color_space_name(&operation.operands)?,
+            "CS" => self.gs_mut().stroke_color_space = parse_color_space_name(&operation.operands)?,
+            "sc" | "scn" => {
+                let space = self.gs().fill_color_space.clone();
+                self.gs_mut().fill_color = parse_color_for_space(&space, &operation.operands)?;
+            }
+            "SC" | "SCN" => {
+                let space = self.gs().stroke_color_space.clone();
+                self.gs_mut().stroke_color = parse_color_for_space(&space, &operation.operands)?;
+            }
+            "gs" => {
+                let name = operand_name(&operation.operands, 0)?;
+                self.apply_ext_gstate(&name);
+            }
+            "ri" => {}
+            "BMC" | "BDC" | "EMC" => {}
             "BT" => {
                 let gs = self.gs_mut();
                 gs.text_matrix = Affine::IDENTITY;
@@ -561,27 +584,29 @@ impl<'a> Interpreter<'a> {
         let mut graphics_state = self.gs().clone();
         graphics_state.ctm = Affine::concat(form_matrix, graphics_state.ctm);
 
-        let (font_metrics, font_encodings, font_families, xobjects) = if let Some(resources) =
-            stream
+        let (font_metrics, font_encodings, font_families, xobjects, ext_gstates) =
+            if let Some(resources) = stream
                 .dict
                 .get(b"Resources")
                 .ok()
                 .and_then(|object| resolve_dict(self.document, object).ok())
-        {
-            (
-                Rc::new(load_font_metrics_from_resources(self.document, resources)),
-                Rc::new(load_font_encodings_from_resources(self.document, resources)),
-                Rc::new(load_font_families_from_resources(self.document, resources)),
-                Rc::new(load_xobjects_from_resources(self.document, resources)),
-            )
-        } else {
-            (
-                Rc::clone(&self.font_metrics),
-                Rc::clone(&self.font_encodings),
-                Rc::clone(&self.font_families),
-                Rc::clone(&self.xobjects),
-            )
-        };
+            {
+                (
+                    Rc::new(load_font_metrics_from_resources(self.document, resources)),
+                    Rc::new(load_font_encodings_from_resources(self.document, resources)),
+                    Rc::new(load_font_families_from_resources(self.document, resources)),
+                    Rc::new(load_xobjects_from_resources(self.document, resources)),
+                    Rc::new(load_extgstates_from_resources(self.document, resources)),
+                )
+            } else {
+                (
+                    Rc::clone(&self.font_metrics),
+                    Rc::clone(&self.font_encodings),
+                    Rc::clone(&self.font_families),
+                    Rc::clone(&self.xobjects),
+                    Rc::clone(&self.ext_gstates),
+                )
+            };
 
         let mut child = Self::with_graphics_state(
             self.document,
@@ -590,6 +615,7 @@ impl<'a> Interpreter<'a> {
             font_encodings,
             font_families,
             xobjects,
+            ext_gstates,
             graphics_state,
         );
         child.run(&content.operations, device)
@@ -694,10 +720,18 @@ impl<'a> Interpreter<'a> {
 
     fn try_fallback_text_decoding(
         &self,
-        _font_name: &str,
+        font_name: &str,
         plan: &TextPlan,
         baseline: &str,
     ) -> Option<String> {
+        if let Some(family) = self.font_families.get(font_name) {
+            if family.contains("TeX_CM_Maths_") && baseline.contains('\u{FFFD}') {
+                let improved = baseline.replace('\u{FFFD}', "−");
+                if improved != baseline {
+                    return Some(improved);
+                }
+            }
+        }
         let decoded = decode_plan_text_with_symbol_fallback(&plan.fragments);
         if decoded != baseline && decoded.contains('∑') {
             Some(decoded)
@@ -711,6 +745,22 @@ impl<'a> Interpreter<'a> {
     fn current_font_family(&self) -> Option<String> {
         let font_name = self.gs().current_font.as_ref()?;
         self.font_families.get(font_name).cloned()
+    }
+
+    fn apply_ext_gstate(&mut self, name: &str) {
+        let Some(params) = self.ext_gstates.get(name).cloned() else {
+            return;
+        };
+        let gs = self.gs_mut();
+        if let Some(alpha) = params.fill_alpha {
+            gs.fill_alpha = alpha;
+        }
+        if let Some(alpha) = params.stroke_alpha {
+            gs.stroke_alpha = alpha;
+        }
+        if let Some(mode) = params.blend_mode {
+            gs.blend_mode = mode;
+        }
     }
 }
 
@@ -807,6 +857,24 @@ fn parse_color(operands: &[Object], expected: usize) -> Result<Vec<f32>> {
         ));
     }
     operands.iter().map(object_number_direct).collect()
+}
+
+fn parse_color_space_name(operands: &[Object]) -> Result<ColorSpace> {
+    let name = operand_name(operands, 0)?;
+    match name.as_str() {
+        "DeviceGray" | "G" => Ok(ColorSpace::DeviceGray),
+        "DeviceRGB" | "RGB" => Ok(ColorSpace::DeviceRgb),
+        "DeviceCMYK" | "CMYK" => Ok(ColorSpace::DeviceCmyk),
+        other => Err(anyhow!("unsupported color space {other}")),
+    }
+}
+
+fn parse_color_for_space(space: &ColorSpace, operands: &[Object]) -> Result<Vec<f32>> {
+    match space {
+        ColorSpace::DeviceGray => parse_color(operands, 1),
+        ColorSpace::DeviceRgb => parse_color(operands, 3),
+        ColorSpace::DeviceCmyk => parse_color(operands, 4),
+    }
 }
 
 fn operand_number(operands: &[Object], index: usize) -> Result<f32> {
@@ -994,16 +1062,36 @@ pub(crate) struct FontMetrics {
     missing_width: f32,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ExtGraphicsState {
+    pub fill_alpha: Option<f32>,
+    pub stroke_alpha: Option<f32>,
+    pub blend_mode: Option<BlendMode>,
+}
+
 #[derive(Debug)]
 pub(crate) enum FontDecoder<'a> {
     Lopdf(Encoding<'a>),
     Differences(DifferencesDecoder<'a>),
+    Type0(Type0Decoder<'a>),
 }
 
 #[derive(Debug)]
 pub(crate) struct DifferencesDecoder<'a> {
     pub fallback: Encoding<'a>,
     pub differences: BTreeMap<u8, String>,
+}
+
+#[derive(Debug)]
+pub(crate) struct Type0Decoder<'a> {
+    pub fallback: Option<Encoding<'a>>,
+    pub to_unicode: ToUnicodeMap,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct ToUnicodeMap {
+    pub code_bytes: usize,
+    pub bfchar: BTreeMap<u16, String>,
 }
 
 impl FontMetrics {
@@ -1113,6 +1201,23 @@ pub(crate) fn load_page_xobjects(
     Ok(result)
 }
 
+pub(crate) fn load_page_extgstates(
+    document: &Document,
+    page_id: ObjectId,
+) -> Result<BTreeMap<String, ExtGraphicsState>> {
+    let mut result = BTreeMap::new();
+    let (resource_dict, resource_ids) = document.get_page_resources(page_id)?;
+    if let Some(resources) = resource_dict {
+        result.extend(load_extgstates_from_resources(document, resources));
+    }
+    for resource_id in resource_ids {
+        if let Ok(resources) = document.get_dictionary(resource_id) {
+            result.extend(load_extgstates_from_resources(document, resources));
+        }
+    }
+    Ok(result)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EmbeddedFontData {
     pub resource_name: String,
@@ -1200,6 +1305,26 @@ fn load_xobjects_from_resources(
             for (name, value) in xobject_dict.iter() {
                 if let Ok(id) = value.as_reference() {
                     result.insert(String::from_utf8_lossy(name).to_string(), id);
+                }
+            }
+        }
+    }
+    result
+}
+
+fn load_extgstates_from_resources(
+    document: &Document,
+    resources: &lopdf::Dictionary,
+) -> BTreeMap<String, ExtGraphicsState> {
+    let mut result = BTreeMap::new();
+    if let Ok(ext) = resources.get(b"ExtGState") {
+        if let Ok(ext_dict) = resolve_dict(document, ext) {
+            for (name, value) in ext_dict.iter() {
+                if let Ok(dict) = resolve_dict(document, value) {
+                    result.insert(
+                        String::from_utf8_lossy(name).to_string(),
+                        extgstate_from_dict(dict),
+                    );
                 }
             }
         }
@@ -1296,6 +1421,46 @@ fn embedded_font_format(stream: &lopdf::Stream) -> EmbeddedFontFormat {
     }
 }
 
+fn extgstate_from_dict(dict: &lopdf::Dictionary) -> ExtGraphicsState {
+    let fill_alpha = dict.get(b"ca").ok().and_then(number_to_f32);
+    let stroke_alpha = dict.get(b"CA").ok().and_then(number_to_f32);
+    let blend_mode = dict.get(b"BM").ok().and_then(|value| match value {
+        Object::Name(name) => blend_mode_from_name(name),
+        Object::Array(items) => items
+            .first()
+            .and_then(|first| first.as_name().ok())
+            .and_then(blend_mode_from_name),
+        _ => None,
+    });
+    ExtGraphicsState {
+        fill_alpha,
+        stroke_alpha,
+        blend_mode,
+    }
+}
+
+fn blend_mode_from_name(name: &[u8]) -> Option<BlendMode> {
+    match name {
+        b"Normal" => Some(BlendMode::Normal),
+        b"Multiply" => Some(BlendMode::Multiply),
+        b"Screen" => Some(BlendMode::Screen),
+        b"Overlay" => Some(BlendMode::Overlay),
+        b"Darken" => Some(BlendMode::Darken),
+        b"Lighten" => Some(BlendMode::Lighten),
+        b"ColorDodge" => Some(BlendMode::ColorDodge),
+        b"ColorBurn" => Some(BlendMode::ColorBurn),
+        b"HardLight" => Some(BlendMode::HardLight),
+        b"SoftLight" => Some(BlendMode::SoftLight),
+        b"Difference" => Some(BlendMode::Difference),
+        b"Exclusion" => Some(BlendMode::Exclusion),
+        b"Hue" => Some(BlendMode::Hue),
+        b"Saturation" => Some(BlendMode::Saturation),
+        b"Color" => Some(BlendMode::Color),
+        b"Luminosity" => Some(BlendMode::Luminosity),
+        _ => None,
+    }
+}
+
 fn decode_plan_text(encoding: &Encoding<'_>, fragments: &[TextFragment]) -> Result<String> {
     let mut out = String::new();
     for fragment in fragments {
@@ -1318,6 +1483,7 @@ fn decode_plan_text_with_font_decoder(
     match decoder {
         FontDecoder::Lopdf(encoding) => decode_plan_text(encoding, fragments),
         FontDecoder::Differences(decoder) => decode_plan_text_with_differences(decoder, fragments),
+        FontDecoder::Type0(decoder) => decode_plan_text_with_type0(decoder, fragments),
     }
 }
 
@@ -1345,6 +1511,61 @@ fn decode_plan_text_with_differences(
                     }
 
                     out.push_str(&fallback);
+                }
+            }
+            TextFragment::Adjustment(value) => {
+                if *value < -100.0 {
+                    out.push(' ');
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn decode_plan_text_with_type0(
+    decoder: &Type0Decoder<'_>,
+    fragments: &[TextFragment],
+) -> Result<String> {
+    let mut out = String::new();
+    for fragment in fragments {
+        match fragment {
+            TextFragment::Bytes(bytes) => {
+                if decoder.to_unicode.code_bytes == 0 {
+                    continue;
+                }
+                let mut index = 0usize;
+                while index + decoder.to_unicode.code_bytes <= bytes.len() {
+                    let chunk = &bytes[index..index + decoder.to_unicode.code_bytes];
+                    let code = match decoder.to_unicode.code_bytes {
+                        1 => chunk[0] as u16,
+                        2 => u16::from_be_bytes([chunk[0], chunk[1]]),
+                        _ => {
+                            index += decoder.to_unicode.code_bytes;
+                            continue;
+                        }
+                    };
+                    if let Some(mapped) = decoder.to_unicode.bfchar.get(&code) {
+                        out.push_str(mapped);
+                    } else if let Some(fallback) = decoder.fallback.as_ref() {
+                        out.push_str(
+                            &Document::decode_text(fallback, chunk)
+                                .unwrap_or_else(|_| "\u{FFFD}".to_string()),
+                        );
+                    } else {
+                        out.push('\u{FFFD}');
+                    }
+                    index += decoder.to_unicode.code_bytes;
+                }
+                if index < bytes.len() {
+                    if let Some(fallback) = decoder.fallback.as_ref() {
+                        out.push_str(
+                            &Document::decode_text(fallback, &bytes[index..])
+                                .unwrap_or_else(|_| "\u{FFFD}".to_string()),
+                        );
+                    } else {
+                        out.push('\u{FFFD}');
+                    }
                 }
             }
             TextFragment::Adjustment(value) => {
@@ -1409,6 +1630,21 @@ fn font_decoder_from_dict<'a>(
     dict: &'a lopdf::Dictionary,
 ) -> Result<FontDecoder<'a>> {
     let lopdf_fallback = dict.get_font_encoding(document).ok();
+    if let Some(to_unicode) = dict
+        .get(b"ToUnicode")
+        .ok()
+        .and_then(|value| resolve_object(document, value).ok())
+        .and_then(|value| value.as_stream().ok())
+        .and_then(|stream| stream.get_plain_content().ok())
+        .and_then(|content| parse_to_unicode_map(&content).ok())
+    {
+        if !to_unicode.bfchar.is_empty() {
+            return Ok(FontDecoder::Type0(Type0Decoder {
+                fallback: lopdf_fallback,
+                to_unicode,
+            }));
+        }
+    }
 
     let encoding_object = dict
         .get(b"Encoding")
@@ -1430,6 +1666,205 @@ fn font_decoder_from_dict<'a>(
     }
 
     Err(anyhow!("no usable font encoding found"))
+}
+
+fn parse_to_unicode_map(content: &[u8]) -> Result<ToUnicodeMap> {
+    let text = String::from_utf8_lossy(content);
+    let mut result = ToUnicodeMap::default();
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Section {
+        None,
+        CodeSpace,
+        BfChar,
+        BfRange,
+    }
+
+    let mut section = Section::None;
+    let mut pending_bfrange = String::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.ends_with("begincodespacerange") {
+            section = Section::CodeSpace;
+            continue;
+        }
+        if trimmed.contains("endcodespacerange") {
+            if section == Section::CodeSpace {
+                parse_codespace_line(trimmed, &mut result)?;
+            }
+            section = Section::None;
+            continue;
+        }
+        if trimmed.ends_with("beginbfchar") {
+            section = Section::BfChar;
+            continue;
+        }
+        if trimmed == "endbfchar" {
+            section = Section::None;
+            continue;
+        }
+        if trimmed.ends_with("beginbfrange") {
+            section = Section::BfRange;
+            continue;
+        }
+        if trimmed == "endbfrange" {
+            if !pending_bfrange.is_empty() {
+                parse_bfrange_line(&pending_bfrange, &mut result)?;
+                pending_bfrange.clear();
+            }
+            section = Section::None;
+            continue;
+        }
+
+        match section {
+            Section::CodeSpace => parse_codespace_line(trimmed, &mut result)?,
+            Section::BfChar => parse_bfchar_line(trimmed, &mut result)?,
+            Section::BfRange => {
+                if !pending_bfrange.is_empty() {
+                    pending_bfrange.push(' ');
+                }
+                pending_bfrange.push_str(trimmed);
+                let has_array = pending_bfrange.contains('[');
+                let array_complete = pending_bfrange.contains(']');
+                if !has_array || array_complete {
+                    parse_bfrange_line(&pending_bfrange, &mut result)?;
+                    pending_bfrange.clear();
+                }
+            }
+            Section::None => {}
+        }
+    }
+
+    if !pending_bfrange.is_empty() {
+        parse_bfrange_line(&pending_bfrange, &mut result)?;
+    }
+
+    Ok(result)
+}
+
+fn parse_bfchar_line(line: &str, map: &mut ToUnicodeMap) -> Result<()> {
+    let hexes = extract_hex_strings(line);
+    if hexes.len() < 2 {
+        return Ok(());
+    }
+    let src = parse_hex_u16(&hexes[0])?;
+    let dst = decode_to_unicode_hex(&hexes[1])?;
+    map.bfchar.insert(src, dst);
+    Ok(())
+}
+
+fn parse_codespace_line(line: &str, map: &mut ToUnicodeMap) -> Result<()> {
+    let hexes = extract_hex_strings(line);
+    if hexes.len() < 2 {
+        return Ok(());
+    }
+    let width = hexes[0].len() / 2;
+    if width > map.code_bytes {
+        map.code_bytes = width;
+    }
+    Ok(())
+}
+
+fn parse_bfrange_line(line: &str, map: &mut ToUnicodeMap) -> Result<()> {
+    let hexes = extract_hex_strings(line);
+    if hexes.len() < 3 {
+        return Ok(());
+    }
+    let start = parse_hex_u16(&hexes[0])?;
+    let end = parse_hex_u16(&hexes[1])?;
+    if line.contains('[') {
+        let mut current = start;
+        for hex in hexes.iter().skip(2) {
+            if current > end {
+                break;
+            }
+            map.bfchar.insert(current, decode_to_unicode_hex(hex)?);
+            current = current.saturating_add(1);
+        }
+        return Ok(());
+    }
+
+    let dst_start_bytes = decode_hex_bytes(&hexes[2])?;
+    if dst_start_bytes.len() == 2 {
+        let mut dst = u16::from_be_bytes([dst_start_bytes[0], dst_start_bytes[1]]);
+        for src in start..=end {
+            let text =
+                String::from_utf16(&[dst]).map_err(|_| anyhow!("invalid UTF-16 code unit"))?;
+            map.bfchar.insert(src, text);
+            dst = dst.saturating_add(1);
+        }
+    } else {
+        map.bfchar.insert(start, decode_to_unicode_hex(&hexes[2])?);
+    }
+    Ok(())
+}
+
+fn extract_hex_strings(line: &str) -> Vec<String> {
+    let mut results = Vec::new();
+    let mut current = String::new();
+    let mut in_hex = false;
+    for ch in line.chars() {
+        match ch {
+            '<' => {
+                current.clear();
+                in_hex = true;
+            }
+            '>' if in_hex => {
+                results.push(current.clone());
+                current.clear();
+                in_hex = false;
+            }
+            _ if in_hex => current.push(ch),
+            _ => {}
+        }
+    }
+    results
+}
+
+fn parse_hex_u16(hex: &str) -> Result<u16> {
+    let bytes = decode_hex_bytes(hex)?;
+    match bytes.as_slice() {
+        [single] => Ok(*single as u16),
+        [hi, lo] => Ok(u16::from_be_bytes([*hi, *lo])),
+        _ => Err(anyhow!(
+            "expected one or two bytes of hex, got {}",
+            bytes.len()
+        )),
+    }
+}
+
+fn decode_to_unicode_hex(hex: &str) -> Result<String> {
+    let bytes = decode_hex_bytes(hex)?;
+    if bytes.is_empty() {
+        return Ok(String::new());
+    }
+    if bytes.len() % 2 != 0 {
+        return Ok(String::from_utf8_lossy(&bytes).to_string());
+    }
+    let units = bytes
+        .chunks_exact(2)
+        .map(|chunk| u16::from_be_bytes([chunk[0], chunk[1]]))
+        .collect::<Vec<_>>();
+    String::from_utf16(&units).map_err(|_| anyhow!("invalid UTF-16 in ToUnicode map"))
+}
+
+fn decode_hex_bytes(hex: &str) -> Result<Vec<u8>> {
+    let cleaned = hex.trim();
+    if cleaned.len() % 2 != 0 {
+        return Err(anyhow!("odd-length hex string"));
+    }
+    let mut out = Vec::with_capacity(cleaned.len() / 2);
+    let mut index = 0usize;
+    while index < cleaned.len() {
+        let byte = u8::from_str_radix(&cleaned[index..index + 2], 16)
+            .with_context(|| format!("invalid hex byte in {cleaned}"))?;
+        out.push(byte);
+        index += 2;
+    }
+    Ok(out)
 }
 
 fn parse_differences_encoding(dict: &lopdf::Dictionary) -> BTreeMap<u8, String> {
@@ -1518,7 +1953,13 @@ fn number_to_u8(object: &Object) -> Option<u8> {
 
 #[cfg(test)]
 mod tests {
+    use super::FontDecoder;
+    use super::TextFragment;
+    use super::ToUnicodeMap;
+    use super::Type0Decoder;
+    use super::decode_plan_text_with_font_decoder;
     use super::interpret_page_to_trace_from_document;
+    use super::parse_to_unicode_map;
     use crate::trace::DeviceCall;
     use lopdf::{Document, Object, Stream, dictionary};
 
@@ -1816,5 +2257,48 @@ mod tests {
             }
             other => panic!("unexpected second call: {other:?}"),
         }
+    }
+
+    #[test]
+    fn parses_to_unicode_bfchar_map() {
+        let content = br#"
+            1 beginbfchar
+            <0001><0041>
+            endbfchar
+        "#;
+        let map = parse_to_unicode_map(content).expect("cmap should parse");
+        assert_eq!(map.bfchar.get(&1).map(String::as_str), Some("A"));
+    }
+
+    #[test]
+    fn decodes_type0_identity_h_fragments() {
+        let mut map = ToUnicodeMap::default();
+        map.bfchar.insert(1, "A".to_string());
+        map.bfchar.insert(2, "B".to_string());
+        let decoder = FontDecoder::Type0(Type0Decoder {
+            fallback: None,
+            to_unicode: ToUnicodeMap {
+                code_bytes: 2,
+                ..map
+            },
+        });
+        let fragments = vec![TextFragment::Bytes(vec![0x00, 0x01, 0x00, 0x02])];
+        let decoded =
+            decode_plan_text_with_font_decoder(&decoder, &fragments).expect("decode should work");
+        assert_eq!(decoded, "AB");
+    }
+
+    #[test]
+    fn parses_multiline_bfrange_array_map() {
+        let content = br#"
+            1 beginbfrange
+            <01><03>[<0028><0029>
+            <002B>]
+            endbfrange
+        "#;
+        let map = parse_to_unicode_map(content).expect("cmap should parse");
+        assert_eq!(map.bfchar.get(&1).map(String::as_str), Some("("));
+        assert_eq!(map.bfchar.get(&2).map(String::as_str), Some(")"));
+        assert_eq!(map.bfchar.get(&3).map(String::as_str), Some("+"));
     }
 }

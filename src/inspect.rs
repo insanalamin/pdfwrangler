@@ -30,6 +30,10 @@ pub struct InspectReport {
 pub fn inspect_pdf(path: &Path) -> Result<InspectReport> {
     let document =
         Document::load(path).with_context(|| format!("failed to load {}", path.display()))?;
+    inspect_pdf_from_document(&document, path)
+}
+
+pub(crate) fn inspect_pdf_from_document(document: &Document, path: &Path) -> Result<InspectReport> {
     let pages = document.get_pages();
     let mut inspected = Vec::with_capacity(pages.len());
 

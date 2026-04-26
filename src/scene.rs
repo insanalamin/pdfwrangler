@@ -97,30 +97,37 @@ impl PageScene {
             return String::new();
         }
 
-        let lines = if let Some((left_center, right_center)) = detect_two_column_centers(
-            &fragments
-                .iter()
-                .map(|fragment| fragment.x)
-                .collect::<Vec<_>>(),
-            &self.media_box,
-            24,
-        ) {
-            let mut left_fragments = Vec::new();
-            let mut right_fragments = Vec::new();
-            for fragment in fragments {
-                if (fragment.x - left_center).abs() <= (fragment.x - right_center).abs() {
-                    left_fragments.push(fragment);
-                } else {
-                    right_fragments.push(fragment);
-                }
-            }
+        let lines = assemble_lines(fragments);
+        if lines.is_empty() {
+            return String::new();
+        }
 
-            let mut lines = assemble_lines(left_fragments);
-            lines.extend(assemble_lines(right_fragments));
-            lines
-        } else {
-            assemble_lines(fragments)
-        };
+        coalesce_display_math_blocks(order_lines_by_layout(lines, &self.media_box))
+            .into_iter()
+            .map(|line| line.text)
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    pub fn markdown_with_images(&self, image_markdown_paths: &[String]) -> String {
+        let mut lines = assemble_lines(self.text_fragments());
+        let mut image_index = 0usize;
+
+        for item in &self.items {
+            let SceneItem::FillImage { ctm, .. } = item else {
+                continue;
+            };
+            let Some(path) = image_markdown_paths.get(image_index) else {
+                break;
+            };
+            image_index += 1;
+            lines.push(TextLine {
+                text: format!("![]({path})"),
+                x0: ctm.e,
+                y: ctm.f,
+            });
+        }
+
         if lines.is_empty() {
             return String::new();
         }
@@ -499,40 +506,179 @@ fn should_insert_space(prev: Option<char>, next: Option<char>) -> bool {
     false
 }
 
-fn order_lines_by_layout(mut lines: Vec<TextLine>, media_box: &Rect) -> Vec<TextLine> {
+fn order_lines_by_layout(lines: Vec<TextLine>, media_box: &Rect) -> Vec<TextLine> {
     if lines.is_empty() {
         return lines;
     }
 
-    if let Some((left_center, right_center)) = detect_two_column_centers(
-        &lines.iter().map(|line| line.x0).collect::<Vec<_>>(),
-        media_box,
-        8,
-    ) {
-        let left_count = lines
-            .iter()
-            .filter(|line| (line.x0 - left_center).abs() <= (line.x0 - right_center).abs())
-            .count();
-        let right_count = lines.len().saturating_sub(left_count);
-        if left_count >= 8 && right_count >= 8 {
-            let mut left = Vec::with_capacity(left_count);
-            let mut right = Vec::with_capacity(right_count);
-            for line in lines {
-                if (line.x0 - left_center).abs() <= (line.x0 - right_center).abs() {
-                    left.push(line);
-                } else {
-                    right.push(line);
-                }
-            }
-            left.sort_by(|a, b| b.y.total_cmp(&a.y).then_with(|| a.x0.total_cmp(&b.x0)));
-            right.sort_by(|a, b| b.y.total_cmp(&a.y).then_with(|| a.x0.total_cmp(&b.x0)));
-            left.extend(right);
-            return left;
+    let bands = segment_layout_bands(lines, media_box);
+    if let Some((left_center, right_center)) = detect_dominant_two_column_layout(&bands, media_box)
+    {
+        let mut lines = bands
+            .into_iter()
+            .flat_map(|band| band.lines)
+            .collect::<Vec<_>>();
+        return order_two_column_lines(lines.split_off(0), left_center, right_center);
+    }
+
+    let mut ordered = Vec::new();
+    for band in bands {
+        ordered.extend(order_band_lines(band.lines, band.layout));
+    }
+    ordered
+}
+
+fn order_single_column_lines(mut lines: Vec<TextLine>) -> Vec<TextLine> {
+    lines.sort_by(|a, b| b.y.total_cmp(&a.y).then_with(|| a.x0.total_cmp(&b.x0)));
+    lines
+}
+
+fn order_two_column_lines(
+    mut lines: Vec<TextLine>,
+    left_center: f32,
+    right_center: f32,
+) -> Vec<TextLine> {
+    let mut left = Vec::new();
+    let mut right = Vec::new();
+    for line in lines.drain(..) {
+        if (line.x0 - left_center).abs() <= (line.x0 - right_center).abs() {
+            left.push(line);
+        } else {
+            right.push(line);
         }
     }
 
+    left.sort_by(|a, b| b.y.total_cmp(&a.y).then_with(|| a.x0.total_cmp(&b.x0)));
+    right.sort_by(|a, b| b.y.total_cmp(&a.y).then_with(|| a.x0.total_cmp(&b.x0)));
+    left.extend(right);
+    left
+}
+
+fn order_band_lines(lines: Vec<TextLine>, layout: BandLayout) -> Vec<TextLine> {
+    match layout {
+        BandLayout::Single => order_single_column_lines(lines),
+        BandLayout::TwoColumn {
+            left_center,
+            right_center,
+        } => order_two_column_lines(lines, left_center, right_center),
+    }
+}
+
+fn segment_layout_bands(mut lines: Vec<TextLine>, media_box: &Rect) -> Vec<LayoutBand> {
     lines.sort_by(|a, b| b.y.total_cmp(&a.y).then_with(|| a.x0.total_cmp(&b.x0)));
-    lines
+    let gap_threshold = compute_band_gap_threshold(&lines);
+
+    let mut grouped: Vec<Vec<TextLine>> = Vec::new();
+    for line in lines {
+        let starts_new_band = grouped
+            .last()
+            .and_then(|band| band.last())
+            .is_some_and(|previous| previous.y - line.y > gap_threshold);
+
+        if starts_new_band {
+            grouped.push(vec![line]);
+        } else if let Some(band) = grouped.last_mut() {
+            band.push(line);
+        } else {
+            grouped.push(vec![line]);
+        }
+    }
+
+    grouped
+        .into_iter()
+        .map(|lines| LayoutBand {
+            layout: detect_band_layout(&lines, media_box),
+            lines,
+        })
+        .collect()
+}
+
+fn detect_dominant_two_column_layout(bands: &[LayoutBand], media_box: &Rect) -> Option<(f32, f32)> {
+    let first = bands.first()?;
+    let BandLayout::TwoColumn {
+        left_center,
+        right_center,
+    } = first.layout
+    else {
+        return None;
+    };
+
+    let page_width = media_box.x1 - media_box.x0;
+    let mut compatible_lines = first.lines.len();
+    let mut total_lines = first.lines.len();
+
+    for band in &bands[1..] {
+        total_lines += band.lines.len();
+        if let BandLayout::TwoColumn {
+            left_center: band_left,
+            right_center: band_right,
+        } = band.layout
+        {
+            if (band_left - left_center).abs() <= page_width * 0.08
+                && (band_right - right_center).abs() <= page_width * 0.08
+            {
+                compatible_lines += band.lines.len();
+            }
+        }
+    }
+
+    if compatible_lines >= 8 && compatible_lines * 2 >= total_lines {
+        Some((left_center, right_center))
+    } else {
+        None
+    }
+}
+
+fn compute_band_gap_threshold(lines: &[TextLine]) -> f32 {
+    let mut gaps = lines
+        .windows(2)
+        .map(|pair| pair[0].y - pair[1].y)
+        .filter(|gap| *gap > 0.75)
+        .collect::<Vec<_>>();
+
+    if gaps.is_empty() {
+        return 18.0;
+    }
+
+    gaps.sort_by(|a, b| a.total_cmp(b));
+    let median = gaps[gaps.len() / 2];
+    (median * 2.4).clamp(14.0, 42.0)
+}
+
+fn detect_band_layout(lines: &[TextLine], media_box: &Rect) -> BandLayout {
+    let xs = lines.iter().map(|line| line.x0).collect::<Vec<_>>();
+    let min_per_side = if xs.len() >= 12 {
+        4
+    } else if xs.len() >= 8 {
+        3
+    } else {
+        1
+    };
+    if let Some((left_center, right_center)) =
+        detect_two_column_centers(&xs, media_box, min_per_side)
+    {
+        let page_width = media_box.x1 - media_box.x0;
+        if right_center - left_center >= page_width * 0.18 {
+            return BandLayout::TwoColumn {
+                left_center,
+                right_center,
+            };
+        }
+    }
+
+    BandLayout::Single
+}
+
+#[derive(Debug, Clone)]
+struct LayoutBand {
+    layout: BandLayout,
+    lines: Vec<TextLine>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum BandLayout {
+    Single,
+    TwoColumn { left_center: f32, right_center: f32 },
 }
 
 fn coalesce_display_math_blocks(lines: Vec<TextLine>) -> Vec<TextLine> {
@@ -1016,6 +1162,96 @@ mod tests {
                 "Right extra 6",
             ]
             .join("\n")
+        );
+    }
+
+    #[test]
+    fn plain_text_orders_academic_front_matter_by_band_layout() {
+        let scene = PageScene {
+            report: empty_report(),
+            media_box: Rect {
+                x0: 0.0,
+                y0: 0.0,
+                x1: 600.0,
+                y1: 800.0,
+            },
+            items: vec![
+                text_item("Paper title", 140.0, 760.0),
+                text_item("Author line", 180.0, 720.0),
+                text_item("ARTICLE INFO", 40.0, 620.0),
+                text_item("Keywords:", 40.0, 590.0),
+                text_item("keyword-one", 40.0, 560.0),
+                text_item("ABSTRACT", 300.0, 620.0),
+                text_item("Abstract top", 300.0, 590.0),
+                text_item("Abstract bottom", 300.0, 560.0),
+                text_item("1. Introduction", 40.0, 450.0),
+                text_item("Left body top", 40.0, 420.0),
+                text_item("Right body top", 320.0, 420.0),
+                text_item("Left body bottom", 40.0, 390.0),
+                text_item("Right body bottom", 320.0, 390.0),
+                text_item("Footer meta", 40.0, 60.0),
+            ],
+        };
+
+        assert_eq!(
+            scene.plain_text(),
+            [
+                "Paper title",
+                "Author line",
+                "ARTICLE INFO",
+                "Keywords:",
+                "keyword-one",
+                "ABSTRACT",
+                "Abstract top",
+                "Abstract bottom",
+                "1. Introduction",
+                "Left body top",
+                "Left body bottom",
+                "Right body top",
+                "Right body bottom",
+                "Footer meta",
+            ]
+            .join("\n")
+        );
+    }
+
+    #[test]
+    fn markdown_with_images_inserts_image_reference_near_page_position() {
+        let scene = PageScene {
+            report: empty_report(),
+            media_box: Rect {
+                x0: 0.0,
+                y0: 0.0,
+                x1: 600.0,
+                y1: 800.0,
+            },
+            items: vec![
+                text_item("Before image", 40.0, 700.0),
+                SceneItem::FillImage {
+                    image: crate::device::ImageObject {
+                        width: 100,
+                        height: 80,
+                        mime_type: Some("image/png".to_owned()),
+                        encoded_bytes: Some(vec![1, 2, 3]),
+                    },
+                    ctm: Affine {
+                        a: 100.0,
+                        b: 0.0,
+                        c: 0.0,
+                        d: 80.0,
+                        e: 60.0,
+                        f: 640.0,
+                    },
+                    alpha: 1.0,
+                    color_params: ColorParams::default(),
+                },
+                text_item("After image", 40.0, 580.0),
+            ],
+        };
+
+        assert_eq!(
+            scene.markdown_with_images(&["images/image-1.png".to_owned()]),
+            ["Before image", "![](images/image-1.png)", "After image"].join("\n")
         );
     }
 

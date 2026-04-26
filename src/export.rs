@@ -1,11 +1,12 @@
 use anyhow::{Context, Result};
+use lopdf::Document;
 use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::inspect::inspect_pdf;
+use crate::inspect::inspect_pdf_from_document;
 use crate::render::{RenderOptions, render_scene_with_options};
-use crate::scene::{PageScene, SceneItem, extract_page_scene};
+use crate::scene::{PageScene, SceneItem, extract_page_scene_from_document};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ExportOptions {
@@ -51,6 +52,12 @@ pub struct ExportPageManifest {
     pub embedded_images: Vec<String>,
 }
 
+#[derive(Debug, Clone)]
+struct ExportedImage {
+    page_path: String,
+    markdown_path: String,
+}
+
 pub fn export_document(
     input: &Path,
     output_root: &Path,
@@ -59,11 +66,13 @@ pub fn export_document(
     fs::create_dir_all(output_root)
         .with_context(|| format!("failed to create {}", output_root.display()))?;
 
-    let inspect = inspect_pdf(input)?;
+    let document =
+        Document::load(input).with_context(|| format!("failed to load {}", input.display()))?;
+    let inspect = inspect_pdf_from_document(&document, input)?;
     let mut pages = Vec::with_capacity(inspect.pages.len());
 
     for page in &inspect.pages {
-        let scene = extract_page_scene(input, page.page_number)?;
+        let scene = extract_page_scene_from_document(&document, page.page_number)?;
         pages.push(export_page(output_root, &scene, options)?);
     }
 
@@ -99,19 +108,27 @@ fn export_page(
     fs::create_dir_all(&page_dir)
         .with_context(|| format!("failed to create {}", page_dir.display()))?;
 
-    let text_path = if options.emit_fulltext {
-        let path = page_dir.join("text.md");
-        fs::write(&path, scene.plain_text())
-            .with_context(|| format!("failed to write {}", path.display()))?;
-        Some(relative_page_path(scene.report.page_number, "text.md"))
-    } else {
-        None
-    };
-
     let embedded_images = if options.emit_page_images {
         export_page_images(&page_dir, scene)?
     } else {
         Vec::new()
+    };
+
+    let text_path = if options.emit_fulltext {
+        let path = page_dir.join("text.md");
+        let image_markdown_paths = embedded_images
+            .iter()
+            .map(|image| image.markdown_path.clone())
+            .collect::<Vec<_>>();
+        let content = if image_markdown_paths.is_empty() {
+            scene.plain_text()
+        } else {
+            scene.markdown_with_images(&image_markdown_paths)
+        };
+        fs::write(&path, content).with_context(|| format!("failed to write {}", path.display()))?;
+        Some(relative_page_path(scene.report.page_number, "text.md"))
+    } else {
+        None
     };
 
     let page_raster_path = if options.emit_page_raster {
@@ -133,7 +150,10 @@ fn export_page(
         page: scene.report.page_number,
         text_path,
         page_raster_path,
-        embedded_images,
+        embedded_images: embedded_images
+            .into_iter()
+            .map(|image| image.page_path)
+            .collect(),
     };
 
     let page_json_path = page_dir.join("page.json");
@@ -146,7 +166,7 @@ fn export_page(
     Ok(page_manifest)
 }
 
-fn export_page_images(page_dir: &Path, scene: &PageScene) -> Result<Vec<String>> {
+fn export_page_images(page_dir: &Path, scene: &PageScene) -> Result<Vec<ExportedImage>> {
     let images_dir = page_dir.join("images");
     let mut written = Vec::new();
     let mut index = 0usize;
@@ -168,7 +188,10 @@ fn export_page_images(page_dir: &Path, scene: &PageScene) -> Result<Vec<String>>
         );
         let path = images_dir.join(&filename);
         fs::write(&path, bytes).with_context(|| format!("failed to write {}", path.display()))?;
-        written.push(format!("{}/images/{}", scene.report.page_number, filename));
+        written.push(ExportedImage {
+            page_path: format!("{}/images/{}", scene.report.page_number, filename),
+            markdown_path: format!("images/{}", filename),
+        });
     }
 
     Ok(written)
