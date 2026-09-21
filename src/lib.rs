@@ -1,17 +1,24 @@
-pub mod color;
-pub mod device;
-pub mod diagnostics;
+//! A PDF engine that runs both directions.
+//!
+//! [`model`] holds the vocabulary a page is made of: paths, text, images,
+//! shadings, colour, transforms, and the [`Device`](model::Device) trait that
+//! ties them together. [`read`] turns a PDF into `Device` calls. A writer,
+//! consuming the same calls, lands next.
+
 pub mod export;
-pub mod font_inspect;
-pub mod geometry;
-pub mod graphics_state;
-pub mod inspect;
-pub mod interpret;
 pub mod ir;
-pub mod operators;
+pub mod model;
+pub mod read;
 pub mod render;
-pub mod scene;
-pub mod trace;
+
+// The module paths this crate published before the two directions were split
+// apart. Kept so existing callers are untouched.
+pub use model::{color, device, geometry};
+pub use read::content::ops as operators;
+pub use read::doc::{diagnostics, inspect};
+pub use read::font::inspect as font_inspect;
+pub use read::page as interpret;
+pub use read::page::{scene, state as graphics_state, trace};
 
 pub use diagnostics::{
     DocumentDiagnostics, PageDiagnostics, ReadinessStage, diagnose_document, diagnose_page,

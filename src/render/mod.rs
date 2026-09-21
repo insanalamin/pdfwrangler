@@ -586,6 +586,15 @@ fn color_to_svg(color_space: &ColorSpace, color: &[f32]) -> String {
             let b = unit_to_byte((1.0 - y) * (1.0 - k));
             format!("rgb({r},{g},{b})")
         }
+        ColorSpace::Unknown => {
+            // Component layout is unknown; approximate by operand count so
+            // rendering degrades gracefully instead of failing.
+            match color.len() {
+                1 => color_to_svg(&ColorSpace::DeviceGray, color),
+                4 => color_to_svg(&ColorSpace::DeviceCmyk, color),
+                _ => color_to_svg(&ColorSpace::DeviceRgb, color),
+            }
+        }
     }
 }
 

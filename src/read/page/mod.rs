@@ -1,3 +1,9 @@
+//! A page, interpreted: the content stream driving a `Device`.
+
+pub mod scene;
+pub mod state;
+pub mod trace;
+
 use anyhow::{Context, Result, anyhow};
 use lopdf::content::{Content, Operation};
 use lopdf::{Document, Encoding, Object, ObjectId};
@@ -561,9 +567,16 @@ impl<'a> Interpreter<'a> {
         stream: &'a lopdf::Stream,
         device: &mut dyn Device,
     ) -> Result<()> {
-        let data = stream
-            .decompressed_content()
-            .context("failed to decompress Form XObject stream")?;
+        // A Form XObject stream with no /Filter entry is stored uncompressed;
+        // lopdf's decompressed_content() errors on the missing key, so fall
+        // back to the raw stream bytes in that case.
+        let data = if stream.dict.get(b"Filter").is_ok() {
+            stream
+                .decompressed_content()
+                .context("failed to decompress Form XObject stream")?
+        } else {
+            stream.content.clone()
+        };
         let content = Content::decode(&data).context("failed to decode Form XObject content")?;
 
         let form_matrix = stream
@@ -865,7 +878,10 @@ fn parse_color_space_name(operands: &[Object]) -> Result<ColorSpace> {
         "DeviceGray" | "G" => Ok(ColorSpace::DeviceGray),
         "DeviceRGB" | "RGB" => Ok(ColorSpace::DeviceRgb),
         "DeviceCMYK" | "CMYK" => Ok(ColorSpace::DeviceCmyk),
-        other => Err(anyhow!("unsupported color space {other}")),
+        // Named/resource-defined spaces (e.g. ICCBased selected via `/CS0 cs`)
+        // are not modelled. Treat as Unknown rather than erroring, so an
+        // unmodelled colour never aborts interpretation of the whole page.
+        _ => Ok(ColorSpace::Unknown),
     }
 }
 
@@ -874,6 +890,12 @@ fn parse_color_for_space(space: &ColorSpace, operands: &[Object]) -> Result<Vec<
         ColorSpace::DeviceGray => parse_color(operands, 1),
         ColorSpace::DeviceRgb => parse_color(operands, 3),
         ColorSpace::DeviceCmyk => parse_color(operands, 4),
+        // Component count is unknown; accept whatever numeric operands are
+        // present and ignore a trailing pattern name. Never fatal.
+        ColorSpace::Unknown => Ok(operands
+            .iter()
+            .filter_map(|operand| object_number_direct(operand).ok())
+            .collect()),
     }
 }
 
@@ -1687,8 +1709,15 @@ fn parse_to_unicode_map(content: &[u8]) -> Result<ToUnicodeMap> {
         if trimmed.is_empty() {
             continue;
         }
-        if trimmed.ends_with("begincodespacerange") {
-            section = Section::CodeSpace;
+        if trimmed.contains("begincodespacerange") {
+            // Some CMaps place the whole range on one line, e.g.
+            // "1 begincodespacerange <23> <e9> endcodespacerange".
+            if trimmed.contains("endcodespacerange") {
+                parse_codespace_line(trimmed, &mut result)?;
+                section = Section::None;
+            } else {
+                section = Section::CodeSpace;
+            }
             continue;
         }
         if trimmed.contains("endcodespacerange") {
@@ -1740,6 +1769,17 @@ fn parse_to_unicode_map(content: &[u8]) -> Result<ToUnicodeMap> {
 
     if !pending_bfrange.is_empty() {
         parse_bfrange_line(&pending_bfrange, &mut result)?;
+    }
+
+    // Fall back to inferring the code width from the mapped codes when the
+    // codespacerange was absent or could not be parsed. Without this the
+    // Type0 decoder treats code_bytes == 0 as "no codes" and emits no text.
+    if result.code_bytes == 0 && !result.bfchar.is_empty() {
+        result.code_bytes = if result.bfchar.keys().all(|&code| code <= 0xFF) {
+            1
+        } else {
+            2
+        };
     }
 
     Ok(result)
@@ -2129,6 +2169,58 @@ mod tests {
     }
 
     #[test]
+    fn named_color_space_does_not_abort_text_extraction() {
+        // Regression: real PDFs select an ICC/named colour space via `/CS0 cs`
+        // (CS0 resolves through the page /ColorSpace resource dict). The
+        // interpreter does not model these spaces, but an unmodelled *colour*
+        // must not be fatal to text extraction — mirror the `_ => {}` no-op
+        // behaviour used for unknown operators.
+        let mut document = Document::with_version("1.5");
+        let content_stream_id = (2, 0);
+        let page_id = (1, 0);
+        let pages_id = (3, 0);
+        let root_id = (4, 0);
+
+        let content = b"/CS0 cs 0.2 0.3 0.4 scn BT (Hi) Tj ET".to_vec();
+
+        document.objects.insert(
+            content_stream_id,
+            Object::Stream(Stream::new(dictionary! {}, content)),
+        );
+        document.objects.insert(
+            page_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Page",
+                "Parent" => Object::Reference(pages_id),
+                "MediaBox" => vec![0.into(), 0.into(), 100.into(), 100.into()],
+                "Contents" => Object::Reference(content_stream_id),
+            }),
+        );
+        document.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => vec![Object::Reference(page_id)],
+                "Count" => 1
+            }),
+        );
+        document.objects.insert(
+            root_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Catalog",
+                "Pages" => Object::Reference(pages_id)
+            }),
+        );
+        document.trailer.set("Root", Object::Reference(root_id));
+
+        let (_report, calls) = interpret_page_to_trace_from_document(&document, 1)
+            .expect("named colour space must not abort interpretation");
+
+        assert_eq!(calls.len(), 1);
+        assert!(matches!(calls[0], DeviceCall::FillText { glyphs: 2, .. }));
+    }
+
+    #[test]
     fn tj_spacing_adjusts_text_advance() {
         let mut document = Document::with_version("1.5");
         let content_stream_id = (2, 0);
@@ -2268,6 +2360,41 @@ mod tests {
         "#;
         let map = parse_to_unicode_map(content).expect("cmap should parse");
         assert_eq!(map.bfchar.get(&1).map(String::as_str), Some("A"));
+    }
+
+    #[test]
+    fn parses_single_line_one_byte_codespacerange() {
+        // Single-byte CMap with the whole codespacerange on one line, as
+        // produced by some Type1 subset fonts (e.g. GulliverRM).
+        let content = br#"
+            1 begincodespacerange <23> <e9> endcodespacerange
+            2 beginbfchar
+            <41> <0041>
+            <42> <0042>
+            endbfchar
+        "#;
+        let map = parse_to_unicode_map(content).expect("cmap should parse");
+        assert_eq!(map.code_bytes, 1);
+
+        let decoder = FontDecoder::Type0(Type0Decoder {
+            fallback: None,
+            to_unicode: map,
+        });
+        let fragments = vec![TextFragment::Bytes(vec![0x41, 0x42])];
+        let decoded =
+            decode_plan_text_with_font_decoder(&decoder, &fragments).expect("decode should work");
+        assert_eq!(decoded, "AB");
+    }
+
+    #[test]
+    fn infers_code_bytes_when_codespacerange_missing() {
+        let content = br#"
+            1 beginbfchar
+            <41> <0041>
+            endbfchar
+        "#;
+        let map = parse_to_unicode_map(content).expect("cmap should parse");
+        assert_eq!(map.code_bytes, 1);
     }
 
     #[test]
