@@ -2,14 +2,17 @@
 //!
 //! [`model`] holds the vocabulary a page is made of: paths, text, images,
 //! shadings, colour, transforms, and the [`Device`](model::Device) trait that
-//! ties them together. [`read`] turns a PDF into `Device` calls. A writer,
-//! consuming the same calls, lands next.
+//! ties them together. [`read`] turns a PDF into `Device` calls. [`write`]
+//! turns `Device` calls back into a PDF. Because both halves speak one
+//! vocabulary, a document can be written and read again, and the round trip
+//! is the test that keeps them honest.
 
 pub mod export;
 pub mod ir;
 pub mod model;
 pub mod read;
 pub mod render;
+pub mod write;
 
 // The module paths this crate published before the two directions were split
 // apart. Kept so existing callers are untouched.
@@ -38,3 +41,4 @@ pub use operators::{OperatorTraceItem, PageOperatorTrace, trace_page_operators};
 pub use render::{RenderArtifacts, RenderOptions, render_page, render_page_with_options};
 pub use scene::{PageScene, SceneItem, extract_page_scene, extract_page_scene_from_document};
 pub use trace::{DeviceCall, TraceDevice};
+pub use write::{PdfBuilder, WriteOptions};
