@@ -20,7 +20,11 @@ pub struct ExtGState {
 
 impl Default for ExtGState {
     fn default() -> Self {
-        Self { fill_alpha: 1.0, stroke_alpha: 1.0, blend_mode: BlendMode::Normal }
+        Self {
+            fill_alpha: 1.0,
+            stroke_alpha: 1.0,
+            blend_mode: BlendMode::Normal,
+        }
     }
 }
 
@@ -50,7 +54,10 @@ impl ExtGState {
             d.set("CA", Object::Real(self.stroke_alpha.clamp(0.0, 1.0)));
         }
         if self.blend_mode != BlendMode::Normal {
-            d.set("BM", Object::Name(blend_name(self.blend_mode).as_bytes().to_vec()));
+            d.set(
+                "BM",
+                Object::Name(blend_name(self.blend_mode).as_bytes().to_vec()),
+            );
         }
         d
     }
@@ -109,13 +116,29 @@ mod tests {
         assert!(d.is_default());
         assert!(d.to_dictionary().get(b"ca").is_err());
 
-        let half = ExtGState { fill_alpha: 0.5, ..Default::default() };
+        let half = ExtGState {
+            fill_alpha: 0.5,
+            ..Default::default()
+        };
         assert!(!half.is_default());
         assert_eq!(half.to_dictionary().get(b"ca").unwrap(), &Object::Real(0.5));
-        assert_eq!(half.key(), ExtGState { fill_alpha: 0.5, ..Default::default() }.key());
+        assert_eq!(
+            half.key(),
+            ExtGState {
+                fill_alpha: 0.5,
+                ..Default::default()
+            }
+            .key()
+        );
         assert_ne!(half.key(), d.key());
 
-        let m = ExtGState { blend_mode: BlendMode::Multiply, ..Default::default() };
-        assert_eq!(m.to_dictionary().get(b"BM").unwrap(), &Object::Name(b"Multiply".to_vec()));
+        let m = ExtGState {
+            blend_mode: BlendMode::Multiply,
+            ..Default::default()
+        };
+        assert_eq!(
+            m.to_dictionary().get(b"BM").unwrap(),
+            &Object::Name(b"Multiply".to_vec())
+        );
     }
 }

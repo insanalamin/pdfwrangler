@@ -63,7 +63,9 @@ impl<'a> PageWriter<'a> {
         if let Some((_, name)) = self.gstates.iter().find(|(k, _)| *k == key) {
             return name.clone();
         }
-        let id = self.doc.add_object(Object::Dictionary(state.to_dictionary()));
+        let id = self
+            .doc
+            .add_object(Object::Dictionary(state.to_dictionary()));
         let name = self.resources.add(ResourceKind::ExtGState, id);
         self.gstates.push((key, name.clone()));
         name
@@ -87,7 +89,8 @@ impl<'a> PageWriter<'a> {
         self.content.line_join(stroke.line_join);
         self.content.miter_limit(stroke.miter_limit);
         let count = stroke.dash_count.min(stroke.dash_array.len());
-        self.content.dash(&stroke.dash_array[..count], stroke.dash_phase);
+        self.content
+            .dash(&stroke.dash_array[..count], stroke.dash_phase);
     }
 }
 
@@ -105,7 +108,13 @@ impl Device for PageWriter<'_> {
         if self::path::is_empty(path) {
             return;
         }
-        self.begin_paint(ctm, ExtGState { fill_alpha: alpha, ..Default::default() });
+        self.begin_paint(
+            ctm,
+            ExtGState {
+                fill_alpha: alpha,
+                ..Default::default()
+            },
+        );
         self::color::set_color(&mut self.content, color_space, color, false);
         self::path::write_path(&mut self.content, path);
         self.content.fill(even_odd);
@@ -125,7 +134,13 @@ impl Device for PageWriter<'_> {
         if self::path::is_empty(path) {
             return;
         }
-        self.begin_paint(ctm, ExtGState { stroke_alpha: alpha, ..Default::default() });
+        self.begin_paint(
+            ctm,
+            ExtGState {
+                stroke_alpha: alpha,
+                ..Default::default()
+            },
+        );
         self::color::set_color(&mut self.content, color_space, color, true);
         self.apply_stroke_state(stroke);
         self::path::write_path(&mut self.content, path);
@@ -181,7 +196,13 @@ impl Device for PageWriter<'_> {
         self.skipped.push("image");
     }
 
-    fn fill_shade(&mut self, _shade: &Shade, _ctm: Affine, _alpha: f32, _color_params: ColorParams) {
+    fn fill_shade(
+        &mut self,
+        _shade: &Shade,
+        _ctm: Affine,
+        _alpha: f32,
+        _color_params: ColorParams,
+    ) {
         self.skipped.push("shading");
     }
 
@@ -194,7 +215,11 @@ impl Device for PageWriter<'_> {
         alpha: f32,
     ) {
         self.content.save();
-        let state = ExtGState { fill_alpha: alpha, stroke_alpha: alpha, blend_mode };
+        let state = ExtGState {
+            fill_alpha: alpha,
+            stroke_alpha: alpha,
+            blend_mode,
+        };
         if !state.is_default() {
             let name = self.gstate_name(state);
             self.content.ext_gstate(&name);

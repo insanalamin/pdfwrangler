@@ -60,7 +60,6 @@ pub struct Rect {
     pub y1: f32,
 }
 
-
 #[derive(Debug, Clone, PartialEq)]
 pub enum PathCommand {
     MoveTo {
@@ -86,4 +85,3 @@ pub enum PathCommand {
 pub struct PathObject {
     pub commands: Vec<PathCommand>,
 }
-

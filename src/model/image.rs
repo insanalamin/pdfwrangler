@@ -7,4 +7,3 @@ pub struct ImageObject {
     pub mime_type: Option<String>,
     pub encoded_bytes: Option<Vec<u8>>,
 }
-

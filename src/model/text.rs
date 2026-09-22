@@ -8,4 +8,3 @@ pub struct TextRun {
     pub font_resource: Option<String>,
     pub raw_bytes: Vec<u8>,
 }
-

@@ -58,16 +58,28 @@ mod tests {
     fn each_space_writes_its_own_operator_and_stroking_uppercases_it() {
         assert_eq!(emitted(ColorSpace::DeviceGray, &[0.5], false), "0.5 g\n");
         assert_eq!(emitted(ColorSpace::DeviceGray, &[0.5], true), "0.5 G\n");
-        assert_eq!(emitted(ColorSpace::DeviceRgb, &[1.0, 0.0, 0.0], false), "1 0 0 rg\n");
-        assert_eq!(emitted(ColorSpace::DeviceCmyk, &[0.0, 1.0, 1.0, 0.0], true), "0 1 1 0 K\n");
+        assert_eq!(
+            emitted(ColorSpace::DeviceRgb, &[1.0, 0.0, 0.0], false),
+            "1 0 0 rg\n"
+        );
+        assert_eq!(
+            emitted(ColorSpace::DeviceCmyk, &[0.0, 1.0, 1.0, 0.0], true),
+            "0 1 1 0 K\n"
+        );
     }
 
     #[test]
     fn an_unknown_space_is_decided_by_its_components_and_stray_values_are_clamped() {
-        assert_eq!(emitted(ColorSpace::Unknown, &[0.2, 0.4, 0.6], false), "0.2 0.4 0.6 rg\n");
+        assert_eq!(
+            emitted(ColorSpace::Unknown, &[0.2, 0.4, 0.6], false),
+            "0.2 0.4 0.6 rg\n"
+        );
         assert_eq!(emitted(ColorSpace::Unknown, &[0.1], false), "0.1 g\n");
         assert_eq!(emitted(ColorSpace::Unknown, &[], false), "0 g\n");
-        assert_eq!(emitted(ColorSpace::DeviceRgb, &[1.2, -0.3, 0.5], false), "1 0 0.5 rg\n");
+        assert_eq!(
+            emitted(ColorSpace::DeviceRgb, &[1.2, -0.3, 0.5], false),
+            "1 0 0.5 rg\n"
+        );
         // A space whose declared shape disagrees with the data follows the data.
         assert_eq!(emitted(ColorSpace::DeviceRgb, &[0.5], false), "0.5 g\n");
     }

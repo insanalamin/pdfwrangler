@@ -28,7 +28,10 @@ fn rect_path(x: f32, y: f32, w: f32, h: f32) -> PathObject {
 
 /// Readable output, so a failing test can be inspected by eye.
 fn options() -> WriteOptions {
-    WriteOptions { compress: false, ..Default::default() }
+    WriteOptions {
+        compress: false,
+        ..Default::default()
+    }
 }
 
 fn read_back(bytes: &[u8]) -> pdfwrangler::PageScene {
@@ -53,7 +56,10 @@ fn a_written_page_is_a_pdf_the_reader_can_open() {
     let bytes = pdf.finish().expect("writes");
 
     assert!(bytes.starts_with(b"%PDF-"), "has a PDF header");
-    assert!(bytes.ends_with(b"%%EOF\n") || bytes.ends_with(b"%%EOF"), "ends properly");
+    assert!(
+        bytes.ends_with(b"%%EOF\n") || bytes.ends_with(b"%%EOF"),
+        "ends properly"
+    );
 
     let scene = read_back(&bytes);
     assert_eq!(scene.media_box.x1 - scene.media_box.x0, 200.0);
@@ -78,7 +84,14 @@ fn a_fill_keeps_its_colour_and_its_geometry() {
     let scene = read_back(&pdf.finish().unwrap());
 
     match &scene.items[0] {
-        SceneItem::FillPath { path, color_space, color, alpha, even_odd, .. } => {
+        SceneItem::FillPath {
+            path,
+            color_space,
+            color,
+            alpha,
+            even_odd,
+            ..
+        } => {
             assert_eq!(*color_space, ColorSpace::DeviceRgb);
             assert_eq!(color.len(), 3);
             for (got, want) in color.iter().zip([0.25, 0.5, 0.75]) {
@@ -99,7 +112,10 @@ fn a_stroke_keeps_its_width_and_the_transform_reaches_the_reader() {
     pdf.page(PageBoxes::new(200.0, 200.0), |page| {
         page.stroke_path(
             &rect_path(0.0, 0.0, 10.0, 10.0),
-            &StrokeState { width: 3.5, ..Default::default() },
+            &StrokeState {
+                width: 3.5,
+                ..Default::default()
+            },
             Affine::new(2.0, 0.0, 0.0, 2.0, 40.0, 60.0),
             &ColorSpace::DeviceGray,
             &[0.0],
@@ -110,7 +126,12 @@ fn a_stroke_keeps_its_width_and_the_transform_reaches_the_reader() {
     let scene = read_back(&pdf.finish().unwrap());
 
     match &scene.items[0] {
-        SceneItem::StrokePath { stroke, ctm, color_space, .. } => {
+        SceneItem::StrokePath {
+            stroke,
+            ctm,
+            color_space,
+            ..
+        } => {
             assert!((stroke.width - 3.5).abs() < 1e-4, "width {}", stroke.width);
             assert_eq!(*color_space, ColorSpace::DeviceGray);
             assert_eq!(ctm.a, 2.0);
@@ -140,7 +161,10 @@ fn alpha_becomes_a_graphics_state_the_reader_reports_back() {
 
     match &scene.items[0] {
         SceneItem::FillPath { alpha, .. } => {
-            assert!((alpha - 0.4).abs() < 1e-3, "alpha survived the ExtGState: {alpha}");
+            assert!(
+                (alpha - 0.4).abs() < 1e-3,
+                "alpha survived the ExtGState: {alpha}"
+            );
         }
         other => panic!("expected a fill, got {other:?}"),
     }
@@ -154,7 +178,12 @@ fn a_clip_wraps_only_what_it_should_and_closes_itself() {
             &rect_path(0.0, 0.0, 50.0, 50.0),
             false,
             Affine::IDENTITY,
-            Rect { x0: 0.0, y0: 0.0, x1: 50.0, y1: 50.0 },
+            Rect {
+                x0: 0.0,
+                y0: 0.0,
+                x1: 50.0,
+                y1: 50.0,
+            },
         );
         page.fill_path(
             &rect_path(0.0, 0.0, 100.0, 100.0),
@@ -179,9 +208,21 @@ fn a_clip_wraps_only_what_it_should_and_closes_itself() {
     });
     let scene = read_back(&pdf.finish().unwrap());
 
-    let clips = scene.items.iter().filter(|i| matches!(i, SceneItem::ClipPath { .. })).count();
-    let pops = scene.items.iter().filter(|i| matches!(i, SceneItem::PopClip)).count();
-    let fills = scene.items.iter().filter(|i| matches!(i, SceneItem::FillPath { .. })).count();
+    let clips = scene
+        .items
+        .iter()
+        .filter(|i| matches!(i, SceneItem::ClipPath { .. }))
+        .count();
+    let pops = scene
+        .items
+        .iter()
+        .filter(|i| matches!(i, SceneItem::PopClip))
+        .count();
+    let fills = scene
+        .items
+        .iter()
+        .filter(|i| matches!(i, SceneItem::FillPath { .. }))
+        .count();
     assert_eq!(clips, 1, "{:?}", scene.items);
     assert_eq!(pops, 1, "the clip closed: {:?}", scene.items);
     assert_eq!(fills, 2);
@@ -195,7 +236,12 @@ fn a_clip_left_open_is_closed_when_the_page_ends() {
             &rect_path(0.0, 0.0, 50.0, 50.0),
             false,
             Affine::IDENTITY,
-            Rect { x0: 0.0, y0: 0.0, x1: 50.0, y1: 50.0 },
+            Rect {
+                x0: 0.0,
+                y0: 0.0,
+                x1: 50.0,
+                y1: 50.0,
+            },
         );
         page.fill_path(
             &rect_path(0.0, 0.0, 100.0, 100.0),
@@ -210,13 +256,21 @@ fn a_clip_left_open_is_closed_when_the_page_ends() {
     });
     let bytes = pdf.finish().expect("writes");
     let scene = read_back(&bytes);
-    assert!(scene.items.iter().any(|i| matches!(i, SceneItem::FillPath { .. })));
+    assert!(
+        scene
+            .items
+            .iter()
+            .any(|i| matches!(i, SceneItem::FillPath { .. }))
+    );
 }
 
 #[test]
 fn several_pages_each_keep_their_own_size_and_content() {
     let mut pdf = PdfBuilder::new(options());
-    for (i, (w, h)) in [(100.0_f32, 200.0_f32), (300.0, 150.0)].into_iter().enumerate() {
+    for (i, (w, h)) in [(100.0_f32, 200.0_f32), (300.0, 150.0)]
+        .into_iter()
+        .enumerate()
+    {
         pdf.page(PageBoxes::new(w, h), |page| {
             for n in 0..=i {
                 page.fill_path(

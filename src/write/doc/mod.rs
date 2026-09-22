@@ -22,7 +22,10 @@ pub struct WriteOptions {
 
 impl Default for WriteOptions {
     fn default() -> Self {
-        Self { compress: true, metadata: Metadata::default() }
+        Self {
+            compress: true,
+            metadata: Metadata::default(),
+        }
     }
 }
 
@@ -50,7 +53,12 @@ impl PdfBuilder {
     pub fn new(options: WriteOptions) -> Self {
         let mut doc = Document::with_version("1.7");
         doc.version = "1.7".to_string();
-        Self { doc, pages: Vec::new(), options, skipped: Vec::new() }
+        Self {
+            doc,
+            pages: Vec::new(),
+            options,
+            skipped: Vec::new(),
+        }
     }
 
     /// Adds a page and paints it through the [`Device`](crate::model::Device)
@@ -112,7 +120,9 @@ impl PdfBuilder {
         let catalog_id = self.doc.add_object(Object::Dictionary(catalog));
 
         self.doc.trailer.set("Root", Object::Reference(catalog_id));
-        let info_id = self.doc.add_object(Object::Dictionary(self.options.metadata.to_dictionary()));
+        let info_id = self
+            .doc
+            .add_object(Object::Dictionary(self.options.metadata.to_dictionary()));
         self.doc.trailer.set("Info", Object::Reference(info_id));
 
         let mut out = Vec::new();

@@ -25,7 +25,14 @@ pub fn write_path(content: &mut ContentStream, path: &PathObject) {
                     open = true;
                 }
             }
-            PathCommand::CurveTo { x1, y1, x2, y2, x3, y3 } => {
+            PathCommand::CurveTo {
+                x1,
+                y1,
+                x2,
+                y2,
+                x3,
+                y3,
+            } => {
                 if !open {
                     content.move_to(x1, y1);
                     open = true;
@@ -64,7 +71,14 @@ mod tests {
         let out = emitted(vec![
             PathCommand::MoveTo { x: 0.0, y: 0.0 },
             PathCommand::LineTo { x: 10.0, y: 0.0 },
-            PathCommand::CurveTo { x1: 12.0, y1: 2.0, x2: 12.0, y2: 8.0, x3: 10.0, y3: 10.0 },
+            PathCommand::CurveTo {
+                x1: 12.0,
+                y1: 2.0,
+                x2: 12.0,
+                y2: 8.0,
+                x3: 10.0,
+                y3: 10.0,
+            },
             PathCommand::ClosePath,
         ]);
         assert_eq!(out, "0 0 m\n10 0 l\n12 2 12 8 10 10 c\nh\n");
@@ -72,9 +86,16 @@ mod tests {
 
     #[test]
     fn a_path_that_forgets_to_start_is_started_and_an_empty_one_writes_nothing() {
-        assert_eq!(emitted(vec![PathCommand::LineTo { x: 5.0, y: 5.0 }]), "5 5 m\n");
+        assert_eq!(
+            emitted(vec![PathCommand::LineTo { x: 5.0, y: 5.0 }]),
+            "5 5 m\n"
+        );
         assert_eq!(emitted(vec![PathCommand::ClosePath]), "");
-        assert!(is_empty(&PathObject { commands: vec![PathCommand::ClosePath] }));
-        assert!(!is_empty(&PathObject { commands: vec![PathCommand::MoveTo { x: 0.0, y: 0.0 }] }));
+        assert!(is_empty(&PathObject {
+            commands: vec![PathCommand::ClosePath]
+        }));
+        assert!(!is_empty(&PathObject {
+            commands: vec![PathCommand::MoveTo { x: 0.0, y: 0.0 }]
+        }));
     }
 }

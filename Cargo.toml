@@ -1,6 +1,6 @@
 [package]
 name = "pdfwrangler"
-version = "0.1.4"
+version = "0.1.5"
 edition = "2024"
 description = "Pure-Rust PDF inspection, extraction, and rendering experiments for page-structured workflows."
 repository = "https://github.com/insanalamin/pdfwrangler"

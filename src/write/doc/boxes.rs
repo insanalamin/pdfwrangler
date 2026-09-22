@@ -19,7 +19,11 @@ pub struct PageBoxes {
 impl PageBoxes {
     /// A page of this size with no bleed.
     pub fn new(width: f32, height: f32) -> Self {
-        Self { width, height, bleed: 0.0 }
+        Self {
+            width,
+            height,
+            bleed: 0.0,
+        }
     }
 
     pub fn with_bleed(mut self, bleed: f32) -> Self {
@@ -43,10 +47,16 @@ impl PageBoxes {
     /// not shift when bleed is added.
     pub fn write_into(&self, dict: &mut Dictionary) {
         let b = self.bleed;
-        dict.set("MediaBox", Self::rect(-b, -b, self.width + b, self.height + b));
+        dict.set(
+            "MediaBox",
+            Self::rect(-b, -b, self.width + b, self.height + b),
+        );
         if b > 0.0 {
             dict.set("TrimBox", Self::rect(0.0, 0.0, self.width, self.height));
-            dict.set("BleedBox", Self::rect(-b, -b, self.width + b, self.height + b));
+            dict.set(
+                "BleedBox",
+                Self::rect(-b, -b, self.width + b, self.height + b),
+            );
         }
     }
 }
@@ -69,9 +79,20 @@ mod tests {
     #[test]
     fn a_bleed_grows_the_media_and_keeps_the_trim_at_the_origin() {
         let mut d = Dictionary::new();
-        PageBoxes::new(100.0, 200.0).with_bleed(9.0).write_into(&mut d);
-        assert_eq!(d.get(b"MediaBox").unwrap(), &PageBoxes::rect(-9.0, -9.0, 109.0, 209.0));
-        assert_eq!(d.get(b"TrimBox").unwrap(), &PageBoxes::rect(0.0, 0.0, 100.0, 200.0));
-        assert_eq!(d.get(b"BleedBox").unwrap(), &PageBoxes::rect(-9.0, -9.0, 109.0, 209.0));
+        PageBoxes::new(100.0, 200.0)
+            .with_bleed(9.0)
+            .write_into(&mut d);
+        assert_eq!(
+            d.get(b"MediaBox").unwrap(),
+            &PageBoxes::rect(-9.0, -9.0, 109.0, 209.0)
+        );
+        assert_eq!(
+            d.get(b"TrimBox").unwrap(),
+            &PageBoxes::rect(0.0, 0.0, 100.0, 200.0)
+        );
+        assert_eq!(
+            d.get(b"BleedBox").unwrap(),
+            &PageBoxes::rect(-9.0, -9.0, 109.0, 209.0)
+        );
     }
 }

@@ -27,7 +27,10 @@ impl Metadata {
         let mut d = Dictionary::new();
         let mut put = |key: &str, value: &Option<String>| {
             if let Some(v) = value {
-                d.set(key, Object::String(v.as_bytes().to_vec(), StringFormat::Literal));
+                d.set(
+                    key,
+                    Object::String(v.as_bytes().to_vec(), StringFormat::Literal),
+                );
             }
         };
         put("Title", &self.title);
@@ -39,7 +42,10 @@ impl Metadata {
             .producer
             .clone()
             .unwrap_or_else(|| format!("pdfwrangler {}", env!("CARGO_PKG_VERSION")));
-        d.set("Producer", Object::String(producer.into_bytes(), StringFormat::Literal));
+        d.set(
+            "Producer",
+            Object::String(producer.into_bytes(), StringFormat::Literal),
+        );
         d
     }
 }
@@ -54,7 +60,10 @@ mod tests {
         assert!(d.get(b"Producer").is_ok());
         assert!(d.get(b"Title").is_err());
 
-        let m = Metadata { title: Some("Certificate".into()), ..Default::default() };
+        let m = Metadata {
+            title: Some("Certificate".into()),
+            ..Default::default()
+        };
         assert!(!m.is_empty());
         let d = m.to_dictionary();
         assert_eq!(

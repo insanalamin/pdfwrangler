@@ -6,4 +6,3 @@ use crate::model::path::Rect;
 pub struct Shade {
     pub bbox: Option<Rect>,
 }
-
